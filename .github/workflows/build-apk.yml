@@ -30,8 +30,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install dependencies and build web app
+      - name: Enable offline mode and build web app
         run: |
+          cat > .env.local <<EOF
+          VITE_OFFLINE_MODE=true
+          VITE_SKIP_AUTH=true
+          VITE_APP_MODE=offline
+          EOF
           if [ -f "package-lock.json" ]; then
             npm ci
           else
