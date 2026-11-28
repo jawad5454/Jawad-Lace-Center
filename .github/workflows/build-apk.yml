@@ -13,12 +13,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline AuthContext
+      - name: Extract project zip and apply offline patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
           fi
-          mkdir -p src/lib
+          mkdir -p src/lib src/components
           cat > src/lib/AuthContext.jsx <<'EOF'
           import React, { createContext, useState, useContext, useEffect } from 'react';
           import { appParams } from '@/lib/app-params';
@@ -114,6 +114,107 @@ jobs:
           };
           EOF
 
+          cat > src/lib/backupManager.js <<'EOF'
+          import * as XLSX from 'xlsx';
+
+          const SHEETS = ['Orders', 'Stock', 'Khata', 'Hisab'];
+
+          const KEY_MAP = {
+            Orders: ['jlc_backup_Orders', 'orders', 'Orders', 'jlc_orders'],
+            Stock: ['jlc_backup_Stock', 'stock', 'Stock', 'jlc_stock'],
+            Khata: ['jlc_backup_Khata', 'khata', 'Khata', 'jlc_khata'],
+            Hisab: ['jlc_backup_Hisab', 'hisab', 'Hisab', 'jlc_hisab']
+          };
+
+          function readRowsForSheet(sheet) {
+            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
+            for (const k of keys) {
+              try {
+                const raw = localStorage.getItem(k);
+                if (!raw) continue;
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+              } catch {}
+            }
+            return [];
+          }
+
+          function writeRowsForSheet(sheet, rows) {
+            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
+            const payload = JSON.stringify(rows);
+            keys.forEach((k) => {
+              try {
+                localStorage.setItem(k, payload);
+              } catch {}
+            });
+          }
+
+          export function exportBackupXlsx() {
+            const wb = XLSX.utils.book_new();
+            SHEETS.forEach((sheet) => {
+              const rows = readRowsForSheet(sheet);
+              const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{}]);
+              XLSX.utils.book_append_sheet(wb, ws, sheet);
+            });
+            const dateStr = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `jawad-lace-backup-${dateStr}.xlsx`);
+          }
+
+          export async function importBackupXlsx(file) {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const summary = {};
+            wb.SheetNames.forEach((sheetName) => {
+              const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+              writeRowsForSheet(sheetName, rows);
+              summary[sheetName] = rows.length;
+            });
+            return summary;
+          }
+          EOF
+
+          cat > src/components/BackupModal.jsx <<'EOF'
+          import React, { useRef, useState } from 'react';
+          import { exportBackupXlsx, importBackupXlsx } from '@/lib/backupManager';
+
+          export default function BackupModal() {
+            const inputRef = useRef(null);
+            const [status, setStatus] = useState('');
+
+            const handleExport = () => {
+              try {
+                exportBackupXlsx();
+                setStatus('Backup .xlsx download ho gaya.');
+              } catch (e) {
+                setStatus('Export error: ' + e.message);
+              }
+            };
+
+            const handleFile = async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const res = await importBackupXlsx(file);
+                setStatus('Import ho gaya: ' + JSON.stringify(res));
+              } catch (err) {
+                setStatus('Import error: ' + err.message);
+              }
+            };
+
+            return (
+              <div style={{ padding: 12, border: '1px solid #ddd', borderRadius: 8, margin: 12 }}>
+                <strong>Backup / Restore (.xlsx)</strong>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button type="button" onClick={handleExport}>Export Backup</button>
+                  <button type="button" onClick={() => inputRef.current?.click()}>Import Backup</button>
+                  <input ref={inputRef} type="file" accept=".xlsx,.xls" hidden onChange={handleFile} />
+                </div>
+                {status && <p style={{ marginTop: 8, fontSize: 13 }}>{status}</p>}
+              </div>
+            );
+          }
+          EOF
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -127,10 +228,11 @@ jobs:
 
       - name: Install dependencies and build web app
         run: |
+          npm install xlsx
           if [ -f "package-lock.json" ]; then
-            npm ci
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
-            npm install
+            npm install --legacy-peer-deps
           fi
           npm run build
 
