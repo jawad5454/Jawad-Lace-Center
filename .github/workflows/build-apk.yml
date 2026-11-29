@@ -20,101 +20,6 @@ jobs:
           fi
           mkdir -p src/lib src/components src/api
 
-          cat > src/lib/AuthContext.jsx <<'EOF'
-          import React, { createContext, useState, useContext, useEffect } from 'react';
-          import { appParams } from '@/lib/app-params';
-
-          const AuthContext = createContext();
-
-          const OFFLINE_USER = {
-            id: 'offline-owner',
-            email: 'jawad@jawadlacecenter.local',
-            full_name: 'Jawad Lace Center',
-            role: 'admin'
-          };
-
-          export const AuthProvider = ({ children }) => {
-            const [user, setUser] = useState(OFFLINE_USER);
-            const [isAuthenticated, setIsAuthenticated] = useState(true);
-            const [isLoadingAuth, setIsLoadingAuth] = useState(false);
-            const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(false);
-            const [authError, setAuthError] = useState(null);
-            const [authChecked, setAuthChecked] = useState(true);
-            const [appPublicSettings, setAppPublicSettings] = useState({
-              id: appParams.appId || 'com.jawad.lacecenter',
-              public_settings: {}
-            });
-            const [isOfflineMode, setIsOfflineMode] = useState(true);
-
-            useEffect(() => {
-              setUser(OFFLINE_USER);
-              setIsAuthenticated(true);
-              setIsOfflineMode(true);
-              setAuthChecked(true);
-              setIsLoadingAuth(false);
-              setIsLoadingPublicSettings(false);
-              setAuthError(null);
-            }, []);
-
-            const checkAppState = async () => {
-              setUser(OFFLINE_USER);
-              setIsAuthenticated(true);
-              setIsOfflineMode(true);
-              setAuthChecked(true);
-              setIsLoadingAuth(false);
-              setIsLoadingPublicSettings(false);
-              setAuthError(null);
-            };
-
-            const checkUserAuth = async () => {
-              setUser(OFFLINE_USER);
-              setIsAuthenticated(true);
-              setIsOfflineMode(true);
-              setAuthChecked(true);
-              setIsLoadingAuth(false);
-            };
-
-            const logout = () => {
-              setUser(OFFLINE_USER);
-              setIsAuthenticated(true);
-              setIsOfflineMode(true);
-            };
-
-            const navigateToLogin = () => {
-              setUser(OFFLINE_USER);
-              setIsAuthenticated(true);
-              setIsOfflineMode(true);
-            };
-
-            return (
-              <AuthContext.Provider value={{
-                user,
-                isAuthenticated,
-                isLoadingAuth,
-                isLoadingPublicSettings,
-                authError,
-                appPublicSettings,
-                authChecked,
-                isOfflineMode,
-                logout,
-                navigateToLogin,
-                checkUserAuth,
-                checkAppState
-              }}>
-                {children}
-              </AuthContext.Provider>
-            );
-          };
-
-          export const useAuth = () => {
-            const context = useContext(AuthContext);
-            if (!context) {
-              throw new Error('useAuth must be used within an AuthProvider');
-            }
-            return context;
-          };
-          EOF
-
           cat > src/api/base44Client.js <<'EOF'
           const ENTITY_PREFIX = 'jlc_entity_';
 
@@ -241,7 +146,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile({ file }) { return { file_url: '' }; },
+                async UploadFile() { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
@@ -285,6 +190,335 @@ jobs:
 
           export function applyLocalData(dataObj) {
             if (!dataObj || typeof dataObj !== 'object') return;
+            Object.entries(dataObj).forEach(([k, v]) => {
+              try {
+                localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+              } catch {}
+            });
+          }
+
+          function normalizeImportedRow(row) {
+            const out = {};
+            Object.entries(row).forEach(([k, v]) => {
+              if (JSON_FIELDS.has(k) && typeof v === 'string' && v.trim()) {
+                try {
+                  out[k] = JSON.parse(v);
+                  return;
+                } catch {}
+              }
+              out[k] = v;
+            });
+            return out;
+          }
+
+          function serializeExportRow(row) {
+            const out = {};
+            Object.entries(row || {}).forEach(([k, v]) => {
+              if (v !== null && typeof v === 'object') {
+                out[k] = JSON.stringify(v);
+              } else {
+                out[k] = v ?? '';
+              }
+            });
+            return out;
+          }
+
+          export function exportBackupXlsx() {
+            const wb = XLSX.utils.book_new();
+            const sheetSet = new Set(DEFAULT_SHEETS);
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith(ENTITY_PREFIX)) {
+                sheetSet.add(k.slice(ENTITY_PREFIX.length));
+              }
+            }
+            sheetSet.forEach((sheet) => {
+              let rows = [];
+              try {
+                const raw = localStorage.getItem(ENTITY_PREFIX + sheet);
+                rows = raw ? JSON.parse(raw) : [];
+              } catch {}
+              const flat = Array.isArray(rows) && rows.length ? rows.map(serializeExportRow) : [{}];
+              const ws = XLSX.utils.json_to_sheet(flat);
+              XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
+            });
+            const dateStr = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `jawad-lace-backup-${dateStr}.xlsx`);
+          }
+
+          export async function importBackupXlsx(file) {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array' });
+            const summary = {};
+            wb.SheetNames.forEach((sheetName) => {
+              const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+              const rows = rawRows.map(normalizeImportedRow);
+              localStorage.setItem(ENTITY_PREFIX + sheetName, JSON.stringify(rows));
+              summary[sheetName] = rows.length;
+            });
+            return summary;
+          }
+
+          export async function pushToDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error('Pehle Google Drive URL save karo.');
+            const payload = {
+              updatedAt: new Date().toISOString(),
+              data: collectLocalData()
+            };
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error('Drive upload failed: ' + res.status);
+            return await res.text();
+          }
+
+          export async function pullFromDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error('Pehle Google Drive URL save karo.');
+            const res = await fetch(url, { method: 'GET' });
+            if (!res.ok) throw new Error('Drive download failed: ' + res.status);
+            const json = await res.json();
+            if (json && json.data) {
+              applyLocalData(json.data);
+            }
+            return json;
+          }
+          EOF
+
+          cat > src/components/BackupModal.jsx <<'EOF'
+          import React, { useRef, useState, useEffect } from 'react';
+          import {
+            getDriveWebhookUrl,
+            setDriveWebhookUrl,
+            pushToDrive,
+            pullFromDrive,
+            exportBackupXlsx,
+            importBackupXlsx
+          } from '@/lib/driveSync';
+
+          export default function BackupModal() {
+            const fileRef = useRef(null);
+            const [open, setOpen] = useState(false);
+            const [url, setUrl] = useState('');
+            const [status, setStatus] = useState('');
+            const [busy, setBusy] = useState(false);
+
+            useEffect(() => {
+              setUrl(getDriveWebhookUrl());
+            }, []);
+
+            const handleSaveUrl = () => {
+              setDriveWebhookUrl(url);
+              setStatus('Drive URL save ho gaya.');
+            };
+
+            const handleUpload = async () => {
+              setBusy(true);
+              setStatus('');
+              try {
+                setDriveWebhookUrl(url);
+                await pushToDrive();
+                setStatus('Data Google Drive mein upload ho gaya!');
+              } catch (e) {
+                setStatus('Upload error: ' + e.message);
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const handleDownload = async () => {
+              setBusy(true);
+              setStatus('');
+              try {
+                setDriveWebhookUrl(url);
+                await pullFromDrive();
+                setStatus('Data Drive se load ho gaya! Page reload ho raha hai...');
+                setTimeout(() => window.location.reload(), 800);
+              } catch (e) {
+                setStatus('Download error: ' + e.message);
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const handleFileImport = async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setBusy(true);
+              setStatus('');
+              try {
+                const summary = await importBackupXlsx(file);
+                setStatus('Import ho gaya: ' + JSON.stringify(summary) + ' — Reloading...');
+                setTimeout(() => window.location.reload(), 900);
+              } catch (err) {
+                setStatus('Import error: ' + err.message);
+              } finally {
+                setBusy(false);
+                e.target.value = '';
+              }
+            };
+
+            const handleFileExport = () => {
+              try {
+                exportBackupXlsx();
+                setStatus('Backup .xlsx file download ho gayi.');
+              } catch (err) {
+                setStatus('Export error: ' + err.message);
+              }
+            };
+
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setOpen(true)}
+                  style={{
+                    position: 'fixed',
+                    bottom: 76,
+                    right: 14,
+                    zIndex: 9999,
+                    background: '#0f172a',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 999,
+                    padding: '10px 14px',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.25)'
+                  }}
+                >
+                  Backup / Drive
+                </button>
+
+                {open && (
+                  <div
+                    style={{
+                      position: 'fixed',
+                      inset: 0,
+                      zIndex: 10000,
+                      background: 'rgba(0,0,0,0.55)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 16
+                    }}
+                  >
+                    <div style={{ background: '#fff', borderRadius: 12, padding: 16, width: '100%', maxWidth: 420 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: 16 }}>Backup, Excel & Google Drive</strong>
+                        <button type="button" onClick={() => setOpen(false)} style={{ padding: '4px 10px' }}>X</button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => fileRef.current?.click()}
+                          style={{ flex: 1, padding: '10px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8 }}
+                        >
+                          Import Excel (.xlsx)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleFileExport}
+                          style={{ flex: 1, padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: 8 }}
+                        >
+                          Export Excel (.xlsx)
+                        </button>
+                        <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={handleFileImport} />
+                      </div>
+
+                      <div style={{ marginTop: 14 }}>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Google Apps Script Web App URL:</label>
+                        <input
+                          type="text"
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          value={url}
+                          onChange={(e) => setUrl(e.target.value)}
+                          style={{ width: '100%', padding: 8, marginTop: 4, border: '1px solid #cbd5e1', borderRadius: 8 }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                        <button type="button" disabled={busy} onClick={handleSaveUrl} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1' }}>
+                          Save URL
+                        </button>
+                        <button type="button" disabled={busy} onClick={handleUpload} style={{ padding: '8px 12px', borderRadius: 8, background: '#0f172a', color: '#fff', border: 'none' }}>
+                          Drive Mein Save Karo
+                        </button>
+                        <button type="button" disabled={busy} onClick={handleDownload} style={{ padding: '8px 12px', borderRadius: 8, background: '#475569', color: '#fff', border: 'none' }}>
+                          Drive Se Load Karo
+                        </button>
+                      </div>
+
+                      {status && (
+                        <p style={{ marginTop: 10, fontSize: 13, background: '#f1f5f9', padding: 8, borderRadius: 6 }}>
+                          {status}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          }
+          EOF
+
+          cat > src/lib/AuthContext.jsx <<'EOF'
+          import React, { createContext, useState, useContext, useEffect } from 'react';
+          import { appParams } from '@/lib/app-params';
+          import BackupModal from '@/components/BackupModal';
+
+          const AuthContext = createContext();
+
+          const OFFLINE_USER = {
+            id: 'offline-owner',
+            email: 'jawad@jawadlacecenter.local',
+            full_name: 'Jawad Lace Center',
+            role: 'admin'
+          };
+
+          export const AuthProvider = ({ children }) => {
+            const [user, setUser] = useState(OFFLINE_USER);
+            const [isAuthenticated, setIsAuthenticated] = useState(true);
+            const [isLoadingAuth, setIsLoadingAuth] = useState(false);
+            const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(false);
+            const [authError, setAuthError] = useState(null);
+            const [authChecked, setAuthChecked] = useState(true);
+            const [appPublicSettings, setAppPublicSettings] = useState({
+              id: appParams.appId || 'com.jawad.lacecenter',
+              public_settings: {}
+            });
+            const [isOfflineMode, setIsOfflineMode] = useState(true);
+
+            useEffect(() => {
+              setUser(OFFLINE_USER);
+              setIsAuthenticated(true);
+              setIsOfflineMode(true);
+              setAuthChecked(true);
+              setIsLoadingAuth(false);
+              setIsLoadingPublicSettings(false);
+              setAuthError(null);
+            }, []);
+
+            const checkAppState = async () => {
+              setUser(OFFLINE_USER);
+              setIsAuthenticated(true);
+              setIsOfflineMode(true);
+              setAuthChecked(true);
+              setIsLoadingAuth(false);
+              setIsLoadingPublicSettings(false);
+              setAuthError(null);
+            };
+
+            const checkUserAuth = async () => {
+              setUser(OFFLINE_USER);
+              setIsAuthenticated(true);
+       (!dataObj || typeof dataObj !== 'object') return;
             Object.entries(dataObj).forEach(([k, v]) => {
               try {
                 localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
