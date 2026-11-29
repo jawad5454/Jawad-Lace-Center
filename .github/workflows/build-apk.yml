@@ -13,12 +13,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + excel + drive storage
+      - name: Extract project zip and apply offline + base44 local + excel + drive patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
           fi
-          mkdir -p src/lib src/components
+          mkdir -p src/lib src/components src/api
+
           cat > src/lib/AuthContext.jsx <<'EOF'
           import React, { createContext, useState, useContext, useEffect } from 'react';
           import { appParams } from '@/lib/app-params';
@@ -114,19 +115,155 @@ jobs:
           };
           EOF
 
+          cat > src/api/base44Client.js <<'EOF'
+          const ENTITY_PREFIX = 'jlc_entity_';
+
+          function getList(name) {
+            try {
+              const raw = localStorage.getItem(ENTITY_PREFIX + name);
+              const parsed = raw ? JSON.parse(raw) : [];
+              return Array.isArray(parsed) ? parsed : [];
+            } catch {
+              return [];
+            }
+          }
+
+          function saveList(name, arr) {
+            localStorage.setItem(ENTITY_PREFIX + name, JSON.stringify(arr));
+          }
+
+          function sortRows(rows, sortStr) {
+            if (!sortStr || typeof sortStr !== 'string') return rows;
+            const desc = sortStr.startsWith('-');
+            const field = desc ? sortStr.slice(1) : sortStr;
+            return [...rows].sort((a, b) => {
+              const av = a?.[field] ?? '';
+              const bv = b?.[field] ?? '';
+              if (av < bv) return desc ? 1 : -1;
+              if (av > bv) return desc ? -1 : 1;
+              return 0;
+            });
+          }
+
+          function matchFilter(row, query) {
+            if (!query || typeof query !== 'object') return true;
+            return Object.entries(query).every(([k, v]) => {
+              if (v === undefined || v === null || v === '') return true;
+              return String(row?.[k] ?? '') === String(v);
+            });
+          }
+
+          function makeEntityHandler(name) {
+            return {
+              async list(sortStr, limit) {
+                let rows = sortRows(getList(name), sortStr);
+                if (typeof limit === 'number') rows = rows.slice(0, limit);
+                return rows;
+              },
+              async filter(query, sortStr, limit) {
+                let rows = getList(name).filter((r) => matchFilter(r, query));
+                rows = sortRows(rows, sortStr);
+                if (typeof limit === 'number') rows = rows.slice(0, limit);
+                return rows;
+              },
+              async get(id) {
+                return getList(name).find((r) => String(r.id) === String(id)) || null;
+              },
+              async create(data) {
+                const rows = getList(name);
+                const now = new Date().toISOString();
+                const item = {
+                  ...data,
+                  id: data?.id || ('loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+                  created_date: data?.created_date || now,
+                  updated_date: now
+                };
+                rows.unshift(item);
+                saveList(name, rows);
+                return item;
+              },
+              async bulkCreate(items) {
+                const rows = getList(name);
+                const now = new Date().toISOString();
+                const created = (items || []).map((data, idx) => ({
+                  ...data,
+                  id: data?.id || ('loc_' + Date.now() + '_' + idx),
+                  created_date: data?.created_date || now,
+                  updated_date: now
+                }));
+                saveList(name, [...created, ...rows]);
+                return created;
+              },
+              async update(id, patch) {
+                const rows = getList(name);
+                const now = new Date().toISOString();
+                let updated = null;
+                const next = rows.map((r) => {
+                  if (String(r.id) === String(id)) {
+                    updated = { ...r, ...patch, updated_date: now };
+                    return updated;
+                  }
+                  return r;
+                });
+                saveList(name, next);
+                return updated;
+              },
+              async delete(id) {
+                const rows = getList(name);
+                saveList(name, rows.filter((r) => String(r.id) !== String(id)));
+                return { success: true };
+              }
+            };
+          }
+
+          const entitiesProxy = new Proxy({}, {
+            get(_, prop) {
+              return makeEntityHandler(String(prop));
+            }
+          });
+
+          export const base44 = {
+            entities: entitiesProxy,
+            auth: {
+              async me() {
+                return {
+                  id: 'offline-owner',
+                  email: 'jawad@jawadlacecenter.local',
+                  full_name: 'Jawad Lace Center',
+                  role: 'admin'
+                };
+              },
+              async isAuthenticated() { return true; },
+              logout() {},
+              redirectToLogin() {}
+            },
+            integrations: {
+              Core: {
+                async InvokeLLM() { return ''; },
+                async SendEmail() { return { ok: true }; },
+                async UploadFile({ file }) { return { file_url: '' }; },
+                async GenerateImage() { return { url: '' }; },
+                async ExtractDataFromUploadedFile() { return {}; }
+              }
+            },
+            appLogs: {
+              async logUserInApp() { return { ok: true }; }
+            }
+          };
+          EOF
+
           cat > src/lib/driveSync.js <<'EOF'
           import * as XLSX from 'xlsx';
 
           const WEBHOOK_KEY = 'jlc_drive_webhook_url';
-          const LOCAL_STORE_KEY = 'jlc_all_app_data';
-          const SHEETS = ['Orders', 'Stock', 'Khata', 'Hisab'];
+          const ENTITY_PREFIX = 'jlc_entity_';
+          const DEFAULT_SHEETS = ['Orders', 'Stock', 'Khata', 'Hisab'];
 
-          const KEY_MAP = {
-            Orders: ['jlc_backup_Orders', 'orders', 'Orders', 'jlc_orders'],
-            Stock: ['jlc_backup_Stock', 'stock', 'Stock', 'jlc_stock'],
-            Khata: ['jlc_backup_Khata', 'khata', 'Khata', 'jlc_khata'],
-            Hisab: ['jlc_backup_Hisab', 'hisab', 'Hisab', 'jlc_hisab']
-          };
+          const JSON_FIELDS = new Set([
+            'color_quantities', 'color_limits', 'color_bg_colors',
+            'color_text_colors', 'color_steps', 'custom_colors',
+            'removed_colors', 'scan_profile', 'color_markers', 'color_signatures'
+          ]);
 
           export function getDriveWebhookUrl() {
             return localStorage.getItem(WEBHOOK_KEY) || '';
@@ -140,7 +277,7 @@ jobs:
             const data = {};
             for (let i = 0; i < localStorage.length; i++) {
               const k = localStorage.key(i);
-              if (!k || k === WEBHOOK_KEY || k === LOCAL_STORE_KEY) continue;
+              if (!k || k === WEBHOOK_KEY) continue;
               data[k] = localStorage.getItem(k);
             }
             return data;
@@ -155,35 +292,50 @@ jobs:
             });
           }
 
-          function readRowsForSheet(sheet) {
-            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
-            for (const k of keys) {
-              try {
-                const raw = localStorage.getItem(k);
-                if (!raw) continue;
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-              } catch {}
-            }
-            return [];
+          function normalizeImportedRow(row) {
+            const out = {};
+            Object.entries(row).forEach(([k, v]) => {
+              if (JSON_FIELDS.has(k) && typeof v === 'string' && v.trim()) {
+                try {
+                  out[k] = JSON.parse(v);
+                  return;
+                } catch {}
+              }
+              out[k] = v;
+            });
+            return out;
           }
 
-          function writeRowsForSheet(sheet, rows) {
-            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
-            const payload = JSON.stringify(rows);
-            keys.forEach((k) => {
-              try {
-                localStorage.setItem(k, payload);
-              } catch {}
+          function serializeExportRow(row) {
+            const out = {};
+            Object.entries(row || {}).forEach(([k, v]) => {
+              if (v !== null && typeof v === 'object') {
+                out[k] = JSON.stringify(v);
+              } else {
+                out[k] = v ?? '';
+              }
             });
+            return out;
           }
 
           export function exportBackupXlsx() {
             const wb = XLSX.utils.book_new();
-            SHEETS.forEach((sheet) => {
-              const rows = readRowsForSheet(sheet);
-              const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{}]);
-              XLSX.utils.book_append_sheet(wb, ws, sheet);
+            const sheetSet = new Set(DEFAULT_SHEETS);
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith(ENTITY_PREFIX)) {
+                sheetSet.add(k.slice(ENTITY_PREFIX.length));
+              }
+            }
+            sheetSet.forEach((sheet) => {
+              let rows = [];
+              try {
+                const raw = localStorage.getItem(ENTITY_PREFIX + sheet);
+                rows = raw ? JSON.parse(raw) : [];
+              } catch {}
+              const flat = Array.isArray(rows) && rows.length ? rows.map(serializeExportRow) : [{}];
+              const ws = XLSX.utils.json_to_sheet(flat);
+              XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
             });
             const dateStr = new Date().toISOString().slice(0, 10);
             XLSX.writeFile(wb, `jawad-lace-backup-${dateStr}.xlsx`);
@@ -194,8 +346,9 @@ jobs:
             const wb = XLSX.read(buf, { type: 'array' });
             const summary = {};
             wb.SheetNames.forEach((sheetName) => {
-              const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
-              writeRowsForSheet(sheetName, rows);
+              const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+              const rows = rawRows.map(normalizeImportedRow);
+              localStorage.setItem(ENTITY_PREFIX + sheetName, JSON.stringify(rows));
               summary[sheetName] = rows.length;
             });
             return summary;
@@ -203,14 +356,14 @@ jobs:
 
           export async function pushToDrive() {
             const url = getDriveWebhookUrl();
-            if (!url) throw new Error('Pehle Google Drive / Apps Script URL save karo.');
+            if (!url) throw new Error('Pehle Google Drive URL save karo.');
             const payload = {
               updatedAt: new Date().toISOString(),
               data: collectLocalData()
             };
             const res = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify(payload)
             });
             if (!res.ok) throw new Error('Drive upload failed: ' + res.status);
@@ -219,7 +372,7 @@ jobs:
 
           export async function pullFromDrive() {
             const url = getDriveWebhookUrl();
-            if (!url) throw new Error('Pehle Google Drive / Apps Script URL save karo.');
+            if (!url) throw new Error('Pehle Google Drive URL save karo.');
             const res = await fetch(url, { method: 'GET' });
             if (!res.ok) throw new Error('Drive download failed: ' + res.status);
             const json = await res.json();
@@ -243,6 +396,7 @@ jobs:
 
           export default function BackupModal() {
             const fileRef = useRef(null);
+            const [open, setOpen] = useState(false);
             const [url, setUrl] = useState('');
             const [status, setStatus] = useState('');
             const [busy, setBusy] = useState(false);
@@ -253,7 +407,7 @@ jobs:
 
             const handleSaveUrl = () => {
               setDriveWebhookUrl(url);
-              setStatus('Drive / Storage URL save ho gaya.');
+              setStatus('Drive URL save ho gaya.');
             };
 
             const handleUpload = async () => {
@@ -262,7 +416,7 @@ jobs:
               try {
                 setDriveWebhookUrl(url);
                 await pushToDrive();
-                setStatus('Data Google Drive mein upload ho gaya.');
+                setStatus('Data Google Drive mein upload ho gaya!');
               } catch (e) {
                 setStatus('Upload error: ' + e.message);
               } finally {
@@ -276,7 +430,8 @@ jobs:
               try {
                 setDriveWebhookUrl(url);
                 await pullFromDrive();
-                setStatus('Data Google Drive se download ho kar save ho gaya.');
+                setStatus('Data Drive se load ho gaya! Page reload ho raha hai...');
+                setTimeout(() => window.location.reload(), 800);
               } catch (e) {
                 setStatus('Download error: ' + e.message);
               } finally {
@@ -286,6 +441,104 @@ jobs:
 
             const handleFileImport = async (e) => {
               const file = e.target.files?.[0];
+              if (!file) return;
+              setBusy(true);
+              setStatus('');
+              try {
+                const summary = await importBackupXlsx(file);
+                setStatus('Import ho gaya: ' + JSON.stringify(summary) + ' — Reloading...');
+                setTimeout(() => window.location.reload(), 900);
+              } catch (err) {
+                setStatus('Import error: ' + err.message);
+              } finally {
+                setBusy(false);
+                e.target.value = '';
+              }
+            };
+
+            const handleFileExport = () => {
+              try {
+                exportBackupXlsx();
+                setStatus('Backup .xlsx file download ho gayi.');
+              } catch (err) {
+                setStatus('Export error: ' + err.message);
+              }
+            };
+
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setOpen(true)}
+                  style={{
+                    position: 'fixed',
+                    bottom: 76,
+                    right: 14,
+                    zIndex: 9999,
+                    background: '#0f172a',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 999,
+                    padding: '10px 14px',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.25)'
+                  }}
+                >
+                  Backup / Drive
+                </button>
+
+                {open && (
+                  <div
+                    style={{
+                      position: 'fixed',
+                      inset: 0,
+                      zIndex: 10000,
+                      background: 'rgba(0,0,0,0.55)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 16
+                    }}
+                  >
+                    <div style={{ background: '#fff', borderRadius: 12, padding: 16, width: '100%', maxWidth: 420 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: 16 }}>Backup, Excel & Google Drive</strong>
+                        <button type="button" onClick={() => setOpen(false)} style={{ padding: '4px 10px' }}>X</button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => fileRef.current?.click()}
+                          style={{ flex: 1, padding: '10px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8 }}
+                        >
+                          Import Excel (.xlsx)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleFileExport}
+                          style={{ flex: 1, padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: 8 }}
+                        >
+                          Export Excel (.xlsx)
+                        </button>
+                        <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={handleFileImport} />
+                      </div>
+
+                      <div style={{ marginTop: 14 }}>
+                        <label style={{ fontSize: 12, fontWeight: 600 }}>Google Apps Script Web App URL:</label>
+                        <input
+                          type="text"
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          value={url}
+                          onChange={(e) => setUrl(e.target.value)}
+                          style={{ width: '100%', padding: 8, marginTop: 4, border: '1px solid #cbd5e1', borderRadius: 8 }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex'nst file = e.target.files?.[0];
               if (!file) return;
               setBusy(true);
               setStatus('');
