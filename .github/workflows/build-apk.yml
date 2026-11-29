@@ -13,7 +13,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline patches
+      - name: Extract project zip and apply offline + drive storage
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
@@ -114,100 +114,128 @@ jobs:
           };
           EOF
 
-          cat > src/lib/backupManager.js <<'EOF'
-          import * as XLSX from 'xlsx';
+          cat > src/lib/driveSync.js <<'EOF'
+          const WEBHOOK_KEY = 'jlc_drive_webhook_url';
+          const LOCAL_STORE_KEY = 'jlc_all_app_data';
 
-          const SHEETS = ['Orders', 'Stock', 'Khata', 'Hisab'];
+          export function getDriveWebhookUrl() {
+            return localStorage.getItem(WEBHOOK_KEY) || '';
+          }
 
-          const KEY_MAP = {
-            Orders: ['jlc_backup_Orders', 'orders', 'Orders', 'jlc_orders'],
-            Stock: ['jlc_backup_Stock', 'stock', 'Stock', 'jlc_stock'],
-            Khata: ['jlc_backup_Khata', 'khata', 'Khata', 'jlc_khata'],
-            Hisab: ['jlc_backup_Hisab', 'hisab', 'Hisab', 'jlc_hisab']
-          };
+          export function setDriveWebhookUrl(url) {
+            localStorage.setItem(WEBHOOK_KEY, (url || '').trim());
+          }
 
-          function readRowsForSheet(sheet) {
-            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
-            for (const k of keys) {
-              try {
-                const raw = localStorage.getItem(k);
-                if (!raw) continue;
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-              } catch {}
+          export function collectLocalData() {
+            const data = {};
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              if (!k || k === WEBHOOK_KEY || k === LOCAL_STORE_KEY) continue;
+              data[k] = localStorage.getItem(k);
             }
-            return [];
+            return data;
           }
 
-          function writeRowsForSheet(sheet, rows) {
-            const keys = KEY_MAP[sheet] || [`jlc_backup_${sheet}`];
-            const payload = JSON.stringify(rows);
-            keys.forEach((k) => {
+          export function applyLocalData(dataObj) {
+            if (!dataObj || typeof dataObj !== 'object') return;
+            Object.entries(dataObj).forEach(([k, v]) => {
               try {
-                localStorage.setItem(k, payload);
+                localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
               } catch {}
             });
           }
 
-          export function exportBackupXlsx() {
-            const wb = XLSX.utils.book_new();
-            SHEETS.forEach((sheet) => {
-              const rows = readRowsForSheet(sheet);
-              const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{}]);
-              XLSX.utils.book_append_sheet(wb, ws, sheet);
+          export async function pushToDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error('Pehle Google Drive / Apps Script URL save karo.');
+            const payload = {
+              updatedAt: new Date().toISOString(),
+              data: collectLocalData()
+            };
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
             });
-            const dateStr = new Date().toISOString().slice(0, 10);
-            XLSX.writeFile(wb, `jawad-lace-backup-${dateStr}.xlsx`);
+            if (!res.ok) throw new Error('Drive upload failed: ' + res.status);
+            return await res.text();
           }
 
-          export async function importBackupXlsx(file) {
-            const buf = await file.arrayBuffer();
-            const wb = XLSX.read(buf, { type: 'array' });
-            const summary = {};
-            wb.SheetNames.forEach((sheetName) => {
-              const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
-              writeRowsForSheet(sheetName, rows);
-              summary[sheetName] = rows.length;
-            });
-            return summary;
+          export async function pullFromDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error('Pehle Google Drive / Apps Script URL save karo.');
+            const res = await fetch(url, { method: 'GET' });
+            if (!res.ok) throw new Error('Drive download failed: ' + res.status);
+            const json = await res.json();
+            if (json && json.data) {
+              applyLocalData(json.data);
+            }
+            return json;
           }
           EOF
 
           cat > src/components/BackupModal.jsx <<'EOF'
-          import React, { useRef, useState } from 'react';
-          import { exportBackupXlsx, importBackupXlsx } from '@/lib/backupManager';
+          import React, { useState, useEffect } from 'react';
+          import { getDriveWebhookUrl, setDriveWebhookUrl, pushToDrive, pullFromDrive } from '@/lib/driveSync';
 
           export default function BackupModal() {
-            const inputRef = useRef(null);
+            const [url, setUrl] = useState('');
             const [status, setStatus] = useState('');
+            const [busy, setBusy] = useState(false);
 
-            const handleExport = () => {
+            useEffect(() => {
+              setUrl(getDriveWebhookUrl());
+            }, []);
+
+            const handleSaveUrl = () => {
+              setDriveWebhookUrl(url);
+              setStatus('Drive / Storage URL save ho gaya.');
+            };
+
+            const handleUpload = async () => {
+              setBusy(true);
+              setStatus('');
               try {
-                exportBackupXlsx();
-                setStatus('Backup .xlsx download ho gaya.');
+                setDriveWebhookUrl(url);
+                await pushToDrive();
+                setStatus('Data Google Drive mein upload ho gaya.');
               } catch (e) {
-                setStatus('Export error: ' + e.message);
+                setStatus('Upload error: ' + e.message);
+              } finally {
+                setBusy(false);
               }
             };
 
-            const handleFile = async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
+            const handleDownload = async () => {
+              setBusy(true);
+              setStatus('');
               try {
-                const res = await importBackupXlsx(file);
-                setStatus('Import ho gaya: ' + JSON.stringify(res));
-              } catch (err) {
-                setStatus('Import error: ' + err.message);
+                setDriveWebhookUrl(url);
+                await pullFromDrive();
+                setStatus('Data Google Drive se download ho kar save ho gaya.');
+              } catch (e) {
+                setStatus('Download error: ' + e.message);
+              } finally {
+                setBusy(false);
               }
             };
 
             return (
               <div style={{ padding: 12, border: '1px solid #ddd', borderRadius: 8, margin: 12 }}>
-                <strong>Backup / Restore (.xlsx)</strong>
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button type="button" onClick={handleExport}>Export Backup</button>
-                  <button type="button" onClick={() => inputRef.current?.click()}>Import Backup</button>
-                  <input ref={inputRef} type="file" accept=".xlsx,.xls" hidden onChange={handleFile} />
+                <strong>Google Drive / Remote Storage Sync</strong>
+                <div style={{ marginTop: 8 }}>
+                  <input
+                    type="text"
+                    placeholder="Google Apps Script Web App URL"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    style={{ width: '100%', padding: 8, border: '1px solid #ccc', borderRadius: 6 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  <button type="button" disabled={busy} onClick={handleSaveUrl}>Save URL</button>
+                  <button type="button" disabled={busy} onClick={handleUpload}>Drive Mein Save Karo</button>
+                  <button type="button" disabled={busy} onClick={handleDownload}>Drive Se Load Karo</button>
                 </div>
                 {status && <p style={{ marginTop: 8, fontSize: 13 }}>{status}</p>}
               </div>
@@ -228,7 +256,6 @@ jobs:
 
       - name: Install dependencies and build web app
         run: |
-          npm install xlsx
           if [ -f "package-lock.json" ]; then
             npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
