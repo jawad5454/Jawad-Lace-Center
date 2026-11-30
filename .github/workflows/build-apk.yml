@@ -13,7 +13,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + base44 local + excel + drive patches
+      - name: Extract project zip and apply offline + base44 indexeddb + excel + drive patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
@@ -23,32 +23,131 @@ jobs:
 
           cat > src/api/base44Client.js <<'EOF'
           const ENTITY_PREFIX = 'jlc_entity_';
+          const DB_NAME = 'JawadLaceDB';
+          const STORE_NAME = 'entities';
           const listeners = {};
+          const memoryCache = {};
 
-          function getList(name) {
-            try {
-              const raw = localStorage.getItem(ENTITY_PREFIX + name);
-              const parsed = raw ? JSON.parse(raw) : [];
-              return Array.isArray(parsed) ? parsed : [];
-            } catch {
-              return [];
-            }
-          }
-
-          function notify(name, event) {
-            const set = listeners[name];
-            if (!set) return;
-            set.forEach((cb) => {
-              try {
-                cb(event);
-              } catch {}
+          function openDb() {
+            return new Promise((resolve, reject) => {
+              if (typeof indexedDB === 'undefined') {
+                return resolve(null);
+              }
+              const req = indexedDB.open(DB_NAME, 1);
+              req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) {
+                  db.createObjectStore(STORE_NAME);
+                }
+              };
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => resolve(null);
             });
           }
 
-          function saveList(name, arr, event) {
-            localStorage.setItem(ENTITY_PREFIX + name, JSON.stringify(arr));
-            if (event) notify(name, event);
+          function idbGet(key) {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve(null);
+              try {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const store = tx.objectStore(STORE_NAME);
+                const req = store.get(key);
+                req.onsuccess = () => resolve(req.result ?? null);
+                req.onerror = () => resolve(null);
+              } catch {
+                resolve(null);
+              }
+            });
           }
+
+          function idbSet(key, value) {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve(false);
+              try {
+                const tx = db.transaction(STORE_NAME, 'readwrite');
+                const store = tx.objectStore(STORE_NAME);
+                const req = store.put(value, key);
+                req.onsuccess = () => resolve(true);
+                req.onerror = () => resolve(false);
+              } catch {
+                resolve(false);
+              }
+            });
+          }
+
+          function idbAllKeys() {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve([]);
+              try {
+                const tx = db.transaction(STORE_NAME, 'readonly');
+                const store = tx.objectStore(STORE_NAME);
+                const req = store.getAllKeys();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+              } catch {
+                resolve([]);
+              }
+            });
+          }
+
+          window.__jlcStorage = {
+            async getEntityRows(name) {
+              const key = ENTITY_PREFIX + name;
+              if (Array.isArray(memoryCache[key])) return memoryCache[key];
+              const fromIdb = await idbGet(key);
+              if (Array.isArray(fromIdb)) {
+                memoryCache[key] = fromIdb;
+                return fromIdb;
+              }
+              try {
+                const raw = localStorage.getItem(key);
+                const parsed = raw ? JSON.parse(raw) : [];
+                const arr = Array.isArray(parsed) ? parsed : [];
+                memoryCache[key] = arr;
+                return arr;
+              } catch {
+                return [];
+              }
+            },
+            async setEntityRows(name, arr, event) {
+              const key = ENTITY_PREFIX + name;
+              const safeArr = Array.isArray(arr) ? arr : [];
+              memoryCache[key] = safeArr;
+              await idbSet(key, safeArr);
+              try {
+                if (JSON.stringify(safeArr).length < 1500000) {
+                  localStorage.setItem(key, JSON.stringify(safeArr));
+                }
+              } catch {}
+              if (event && listeners[name]) {
+                listeners[name].forEach((cb) => {
+                  try { cb(event); } catch {}
+                });
+              }
+            },
+            async getAllEntityNames() {
+              const set = new Set(['Orders', 'Stock', 'Khata', 'Hisab', 'Money Manager']);
+              Object.keys(memoryCache).forEach((k) => {
+                if (k.startsWith(ENTITY_PREFIX)) set.add(k.slice(ENTITY_PREFIX.length));
+              });
+              const keys = await idbAllKeys();
+              keys.forEach((k) => {
+                if (typeof k === 'string' && k.startsWith(ENTITY_PREFIX)) {
+                  set.add(k.slice(ENTITY_PREFIX.length));
+                }
+              });
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith(ENTITY_PREFIX)) {
+                  set.add(k.slice(ENTITY_PREFIX.length));
+                }
+              }
+              return Array.from(set);
+            }
+          };
 
           function sortRows(rows, sortStr) {
             if (!sortStr || typeof sortStr !== 'string') return rows;
@@ -82,21 +181,24 @@ jobs:
                 };
               },
               async list(sortStr, limit) {
-                let rows = sortRows(getList(name), sortStr);
+                const base = await window.__jlcStorage.getEntityRows(name);
+                let rows = sortRows(base, sortStr);
                 if (typeof limit === 'number') rows = rows.slice(0, limit);
                 return rows;
               },
               async filter(query, sortStr, limit) {
-                let rows = getList(name).filter((r) => matchFilter(r, query));
+                const base = await window.__jlcStorage.getEntityRows(name);
+                let rows = base.filter((r) => matchFilter(r, query));
                 rows = sortRows(rows, sortStr);
                 if (typeof limit === 'number') rows = rows.slice(0, limit);
                 return rows;
               },
               async get(id) {
-                return getList(name).find((r) => String(r.id) === String(id)) || null;
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                return rows.find((r) => String(r.id) === String(id)) || null;
               },
               async create(data) {
-                const rows = getList(name);
+                const rows = await window.__jlcStorage.getEntityRows(name);
                 const now = new Date().toISOString();
                 const item = {
                   ...data,
@@ -104,12 +206,12 @@ jobs:
                   created_date: data?.created_date || now,
                   updated_date: now
                 };
-                rows.unshift(item);
-                saveList(name, rows, { type: 'create', id: item.id, data: item });
+                const next = [item, ...rows];
+                await window.__jlcStorage.setEntityRows(name, next, { type: 'create', id: item.id, data: item });
                 return item;
               },
               async bulkCreate(items) {
-                const rows = getList(name);
+                const rows = await window.__jlcStorage.getEntityRows(name);
                 const now = new Date().toISOString();
                 const created = (items || []).map((data, idx) => ({
                   ...data,
@@ -117,11 +219,12 @@ jobs:
                   created_date: data?.created_date || now,
                   updated_date: now
                 }));
-                saveList(name, [...created, ...rows], { type: 'create', data: created[0] });
+                const next = [...created, ...rows];
+                await window.__jlcStorage.setEntityRows(name, next, { type: 'create', data: created[0] });
                 return created;
               },
               async update(id, patch) {
-                const rows = getList(name);
+                const rows = await window.__jlcStorage.getEntityRows(name);
                 const now = new Date().toISOString();
                 let updated = null;
                 const next = rows.map((r) => {
@@ -131,12 +234,13 @@ jobs:
                   }
                   return r;
                 });
-                saveList(name, next, { type: 'update', id, data: updated });
+                await window.__jlcStorage.setEntityRows(name, next, { type: 'update', id, data: updated });
                 return updated;
               },
               async delete(id) {
-                const rows = getList(name);
-                saveList(name, rows.filter((r) => String(r.id) !== String(id)), { type: 'delete', id });
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                const next = rows.filter((r) => String(r.id) !== String(id));
+                await window.__jlcStorage.setEntityRows(name, next, { type: 'delete', id });
                 return { success: true };
               }
             };
@@ -167,7 +271,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile() { return { file_url: '' }; },
+                async UploadFile({ file }) { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
@@ -182,8 +286,6 @@ jobs:
           import * as XLSX from 'xlsx';
 
           const WEBHOOK_KEY = 'jlc_drive_webhook_url';
-          const ENTITY_PREFIX = 'jlc_entity_';
-          const DEFAULT_SHEETS = ['Orders', 'Stock', 'Khata', 'Hisab'];
 
           const JSON_FIELDS = new Set([
             'color_quantities', 'color_limits', 'color_bg_colors',
@@ -192,30 +294,42 @@ jobs:
           ]);
 
           export function getDriveWebhookUrl() {
-            return localStorage.getItem(WEBHOOK_KEY) || '';
+            try {
+              return localStorage.getItem(WEBHOOK_KEY) || '';
+            } catch {
+              return '';
+            }
           }
 
           export function setDriveWebhookUrl(url) {
-            localStorage.setItem(WEBHOOK_KEY, (url || '').trim());
+            try {
+              localStorage.setItem(WEBHOOK_KEY, (url || '').trim());
+            } catch {}
           }
 
-          export function collectLocalData() {
-            const data = {};
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (!k || k === WEBHOOK_KEY) continue;
-              data[k] = localStorage.getItem(k);
+          export async function collectAllData() {
+            const entities = {};
+            const names = window.__jlcStorage
+              ? await window.__jlcStorage.getAllEntityNames()
+              : ['Orders', 'Stock', 'Khata', 'Hisab'];
+            for (const name of names) {
+              const rows = window.__jlcStorage
+                ? await window.__jlcStorage.getEntityRows(name)
+                : [];
+              if (rows && rows.length > 0) {
+                entities[name] = rows;
+              }
             }
-            return data;
+            return entities;
           }
 
-          export function applyLocalData(dataObj) {
-            if (!dataObj || typeof dataObj !== 'object') return;
-            Object.entries(dataObj).forEach(([k, v]) => {
-              try {
-                localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
-              } catch {}
-            });
+          export async function applyAllData(entitiesObj) {
+            if (!entitiesObj || typeof entitiesObj !== 'object') return;
+            for (const [name, rows] of Object.entries(entitiesObj)) {
+              if (Array.isArray(rows) && window.__jlcStorage) {
+                await window.__jlcStorage.setEntityRows(name, rows);
+              }
+            }
           }
 
           function normalizeImportedRow(row) {
@@ -244,25 +358,19 @@ jobs:
             return out;
           }
 
-          export function exportBackupXlsx() {
+          export async function exportBackupXlsx() {
             const wb = XLSX.utils.book_new();
-            const sheetSet = new Set(DEFAULT_SHEETS);
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              if (k && k.startsWith(ENTITY_PREFIX)) {
-                sheetSet.add(k.slice(ENTITY_PREFIX.length));
-              }
-            }
-            sheetSet.forEach((sheet) => {
-              let rows = [];
-              try {
-                const raw = localStorage.getItem(ENTITY_PREFIX + sheet);
-                rows = raw ? JSON.parse(raw) : [];
-              } catch {}
+            const names = window.__jlcStorage
+              ? await window.__jlcStorage.getAllEntityNames()
+              : ['Orders', 'Stock', 'Khata', 'Hisab'];
+            for (const sheet of names) {
+              const rows = window.__jlcStorage
+                ? await window.__jlcStorage.getEntityRows(sheet)
+                : [];
               const flat = Array.isArray(rows) && rows.length ? rows.map(serializeExportRow) : [{}];
               const ws = XLSX.utils.json_to_sheet(flat);
               XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
-            });
+            }
             const dateStr = new Date().toISOString().slice(0, 10);
             XLSX.writeFile(wb, `jawad-lace-backup-${dateStr}.xlsx`);
           }
@@ -271,12 +379,14 @@ jobs:
             const buf = await file.arrayBuffer();
             const wb = XLSX.read(buf, { type: 'array' });
             const summary = {};
-            wb.SheetNames.forEach((sheetName) => {
+            for (const sheetName of wb.SheetNames) {
               const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
               const rows = rawRows.map(normalizeImportedRow);
-              localStorage.setItem(ENTITY_PREFIX + sheetName, JSON.stringify(rows));
+              if (window.__jlcStorage) {
+                await window.__jlcStorage.setEntityRows(sheetName, rows);
+              }
               summary[sheetName] = rows.length;
-            });
+            }
             return summary;
           }
 
@@ -285,7 +395,7 @@ jobs:
             if (!url) throw new Error('Pehle Google Drive URL save karo.');
             const payload = {
               updatedAt: new Date().toISOString(),
-              data: collectLocalData()
+              entities: await collectAllData()
             };
             const res = await fetch(url, {
               method: 'POST',
@@ -302,8 +412,19 @@ jobs:
             const res = await fetch(url, { method: 'GET' });
             if (!res.ok) throw new Error('Drive download failed: ' + res.status);
             const json = await res.json();
-            if (json && json.data) {
-              applyLocalData(json.data);
+            if (json && json.entities) {
+              await applyAllData(json.entities);
+            } else if (json && json.data) {
+              for (const [k, v] of Object.entries(json.data)) {
+                if (k.startsWith('jlc_entity_') && window.__jlcStorage) {
+                  try {
+                    const parsed = typeof v === 'string' ? JSON.parse(v) : v;
+                    if (Array.isArray(parsed)) {
+                      await window.__jlcStorage.setEntityRows(k.slice('jlc_entity_'.length), parsed);
+                    }
+                  } catch {}
+                }
+              }
             }
             return json;
           }
@@ -382,12 +503,16 @@ jobs:
               }
             };
 
-            const handleFileExport = () => {
+            const handleFileExport = async () => {
+              setBusy(true);
+              setStatus('');
               try {
-                exportBackupXlsx();
+                await exportBackupXlsx();
                 setStatus('Backup .xlsx file download ho gayi.');
               } catch (err) {
                 setStatus('Export error: ' + err.message);
+              } finally {
+                setBusy(false);
               }
             };
 
