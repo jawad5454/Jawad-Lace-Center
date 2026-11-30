@@ -618,6 +618,8 @@ jobs:
             let html = fs.readFileSync(p, "utf8");
             html = html.replace(/(\/assets\/)/g, "./assets/");
             html = html.replace(/<div id="root"><\/div>/, "<div id=\"root\">Loading Jawad Lace Center...</div>");
+            const errHook = `<script>window.addEventListener("error",function(e){var d=document.getElementById("root");if(d&&d.innerText.indexOf("Loading")===0){d.innerHTML="<pre style=padding:12px;color:#b91c1c;white-space:pre-wrap>"+(e.message||e)+"</pre>";}});</script>`;
+            html = html.replace(/<\/body>/i, errHook + "</body>");
             fs.writeFileSync(p, html, "utf8");
           }
           '
