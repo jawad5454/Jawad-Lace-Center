@@ -23,6 +23,7 @@ jobs:
 
           cat > src/api/base44Client.js <<'EOF'
           const ENTITY_PREFIX = 'jlc_entity_';
+          const listeners = {};
 
           function getList(name) {
             try {
@@ -34,8 +35,19 @@ jobs:
             }
           }
 
-          function saveList(name, arr) {
+          function notify(name, event) {
+            const set = listeners[name];
+            if (!set) return;
+            set.forEach((cb) => {
+              try {
+                cb(event);
+              } catch {}
+            });
+          }
+
+          function saveList(name, arr, event) {
             localStorage.setItem(ENTITY_PREFIX + name, JSON.stringify(arr));
+            if (event) notify(name, event);
           }
 
           function sortRows(rows, sortStr) {
@@ -61,6 +73,14 @@ jobs:
 
           function makeEntityHandler(name) {
             return {
+              subscribe(callback) {
+                if (typeof callback !== 'function') return () => {};
+                if (!listeners[name]) listeners[name] = new Set();
+                listeners[name].add(callback);
+                return () => {
+                  listeners[name]?.delete(callback);
+                };
+              },
               async list(sortStr, limit) {
                 let rows = sortRows(getList(name), sortStr);
                 if (typeof limit === 'number') rows = rows.slice(0, limit);
@@ -85,7 +105,7 @@ jobs:
                   updated_date: now
                 };
                 rows.unshift(item);
-                saveList(name, rows);
+                saveList(name, rows, { type: 'create', id: item.id, data: item });
                 return item;
               },
               async bulkCreate(items) {
@@ -97,7 +117,7 @@ jobs:
                   created_date: data?.created_date || now,
                   updated_date: now
                 }));
-                saveList(name, [...created, ...rows]);
+                saveList(name, [...created, ...rows], { type: 'create', data: created[0] });
                 return created;
               },
               async update(id, patch) {
@@ -111,12 +131,12 @@ jobs:
                   }
                   return r;
                 });
-                saveList(name, next);
+                saveList(name, next, { type: 'update', id, data: updated });
                 return updated;
               },
               async delete(id) {
                 const rows = getList(name);
-                saveList(name, rows.filter((r) => String(r.id) !== String(id)));
+                saveList(name, rows.filter((r) => String(r.id) !== String(id)), { type: 'delete', id });
                 return { success: true };
               }
             };
@@ -147,7 +167,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile({ file }) { return { file_url: '' }; },
+                async UploadFile() { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
