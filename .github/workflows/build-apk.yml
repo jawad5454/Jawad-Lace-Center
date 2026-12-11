@@ -13,13 +13,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + base44 indexeddb + excel + drive patches
+      - name: Extract project zip and apply offline + moneymanager + indexeddb + excel + drive patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
           fi
           rm -rf dist
-          mkdir -p src/lib src/components src/api
+          mkdir -p src/lib src/components src/api src/pages
 
           cat > src/api/base44Client.js <<'EOF'
           const ENTITY_PREFIX = 'jlc_entity_';
@@ -129,7 +129,7 @@ jobs:
               }
             },
             async getAllEntityNames() {
-              const set = new Set(['Orders', 'Stock', 'Khata', 'Hisab', 'Money Manager']);
+              const set = new Set(['Orders', 'Stock', 'Khata', 'Hisab', 'MMTransaction', 'MMAccount', 'MMAccountGroup', 'MMBudget', 'MMRecurring']);
               Object.keys(memoryCache).forEach((k) => {
                 if (k.startsWith(ENTITY_PREFIX)) set.add(k.slice(ENTITY_PREFIX.length));
               });
@@ -149,10 +149,19 @@ jobs:
             }
           };
 
-          function sortRows(rows, sortStr) {
-            if (!sortStr || typeof sortStr !== 'string') return rows;
-            const desc = sortStr.startsWith('-');
-            const field = desc ? sortStr.slice(1) : sortStr;
+          function parseSort(sortArg) {
+            if (!sortArg) return { field: null, desc: false };
+            if (typeof sortArg === 'object' && sortArg.sort) {
+              const s = String(sortArg.sort);
+              return { field: s.startsWith('-') ? s.slice(1) : s, desc: s.startsWith('-') };
+            }
+            const s = String(sortArg);
+            return { field: s.startsWith('-') ? s.slice(1) : s, desc: s.startsWith('-') };
+          }
+
+          function sortRows(rows, sortArg) {
+            const { field, desc } = parseSort(sortArg);
+            if (!field) return rows;
             return [...rows].sort((a, b) => {
               const av = a?.[field] ?? '';
               const bv = b?.[field] ?? '';
@@ -162,12 +171,28 @@ jobs:
             });
           }
 
+          function matchCond(val, cond) {
+            if (cond === undefined || cond === null || cond === '') return true;
+            if (typeof cond === 'object' && !Array.isArray(cond)) {
+              if (cond.$in && Array.isArray(cond.$in)) {
+                return cond.$in.map(String).includes(String(val ?? ''));
+              }
+              if (cond.$ne !== undefined) {
+                return String(val ?? '') !== String(cond.$ne);
+              }
+              if (cond.$gte !== undefined || cond.$lt !== undefined) {
+                const t = new Date(val || 0).getTime();
+                if (cond.$gte !== undefined && t < new Date(cond.$gte).getTime()) return false;
+                if (cond.$lt !== undefined && t >= new Date(cond.$lt).getTime()) return false;
+                return true;
+              }
+            }
+            return String(val ?? '') === String(cond);
+          }
+
           function matchFilter(row, query) {
             if (!query || typeof query !== 'object') return true;
-            return Object.entries(query).every(([k, v]) => {
-              if (v === undefined || v === null || v === '') return true;
-              return String(row?.[k] ?? '') === String(v);
-            });
+            return Object.entries(query).every(([k, v]) => matchCond(row?.[k], v));
           }
 
           function makeEntityHandler(name) {
@@ -180,18 +205,63 @@ jobs:
                   listeners[name]?.delete(callback);
                 };
               },
+              async count(query) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                return base.filter((r) => matchFilter(r, query)).length;
+              },
               async list(sortStr, limit) {
                 const base = await window.__jlcStorage.getEntityRows(name);
                 let rows = sortRows(base, sortStr);
                 if (typeof limit === 'number') rows = rows.slice(0, limit);
                 return rows;
               },
-              async filter(query, sortStr, limit) {
+              async filter(query, sortOrOpts, limitArg) {
                 const base = await window.__jlcStorage.getEntityRows(name);
                 let rows = base.filter((r) => matchFilter(r, query));
-                rows = sortRows(rows, sortStr);
-                if (typeof limit === 'number') rows = rows.slice(0, limit);
-                return rows;
+                rows = sortRows(rows, sortOrOpts);
+                const opts = typeof sortOrOpts === 'object' && sortOrOpts !== null ? sortOrOpts : {};
+                const limit = typeof opts.limit === 'number' ? opts.limit : (typeof limitArg === 'number' ? limitArg : undefined);
+                const startIdx = opts.cursor ? Number(opts.cursor) || 0 : 0;
+                const sliced = typeof limit === 'number' ? rows.slice(startIdx, startIdx + limit) : rows.slice(startIdx);
+                const nextCursor = typeof limit === 'number' && startIdx + limit < rows.length ? String(startIdx + limit) : null;
+                return {
+                  items: sliced,
+                  has_more: Boolean(nextCursor),
+                  next_cursor: nextCursor
+                };
+              },
+              async aggregate(opts = {}) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                const matched = base.filter((r) => matchFilter(r, opts.query));
+                const groupField = opts.groupBy;
+                const bucket = opts.dateBucket;
+                const map = {};
+                matched.forEach((row) => {
+                  let keyParts = [];
+                  const rowObj = {};
+                  if (bucket && bucket.field) {
+                    const d = new Date(row?.[bucket.field] || '');
+                    if (!isNaN(d.getTime())) {
+                      const bKey = bucket.unit === 'month'
+                        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+                        : d.toISOString().slice(0, 10);
+                      rowObj[bucket.field] = bKey;
+                      keyParts.push(bKey);
+                    }
+                  }
+                  if (groupField) {
+                    const gVal = row?.[groupField] ?? '';
+                    rowObj[groupField] = gVal;
+                    keyParts.push(String(gVal));
+                  }
+                  const k = keyParts.join('|') || '__all__';
+                  if (!map[k]) {
+                    map[k] = { ...rowObj, sum_amount: 0, count: 0 };
+                  }
+                  map[k].sum_amount += Number(row?.amount) || 0;
+                  map[k].count += 1;
+                });
+                return { rows: Object.values(map) };
               },
               async get(id) {
                 const rows = await window.__jlcStorage.getEntityRows(name);
@@ -271,7 +341,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile({ file }) { return { file_url: '' }; },
+                async UploadFile() { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
@@ -280,6 +350,637 @@ jobs:
               async logUserInApp() { return { ok: true }; }
             }
           };
+          EOF
+
+          cat > src/pages/MoneyManager.jsx <<'EOF'
+          import { useState, useEffect, useCallback, useMemo } from "react";
+          import { base44 } from "@/api/base44Client";
+          import { Plus, Store, Star, Search, SlidersHorizontal, BarChart3, X, User } from "lucide-react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { buildTxFromRecurring, advanceDueDate } from "@/lib/mmRecurring";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { computeRange } from "@/lib/mmDateRange";
+          import { applyMMFilter } from "@/lib/mmFilter";
+          import MMDateRangeBar from "@/components/mm/MMDateRangeBar";
+          import AddTransactionSheet from "@/components/mm/AddTransactionSheet";
+          import ReconcileSaleSheet from "@/components/mm/ReconcileSaleSheet";
+          import MMRecurringSheet from "@/components/mm/MMRecurringSheet";
+          import MMRecurringManager from "@/components/mm/MMRecurringManager";
+          import MMExportSheet from "@/components/mm/MMExportSheet";
+          import MMCategoryDrilldown from "@/components/mm/MMCategoryDrilldown";
+          import MMDailyLedger from "@/components/mm/MMDailyLedger";
+          import MMCalendarView from "@/components/mm/MMCalendarView";
+          import MMMonthlyView from "@/components/mm/MMMonthlyView";
+          import MMTotalView from "@/components/mm/MMTotalView";
+          import MMNoteView from "@/components/mm/MMNoteView";
+          import MMStatsView from "@/components/mm/MMStatsView";
+          import MMAccountsView from "@/components/mm/MMAccountsView";
+          import MMMoreView from "@/components/mm/MMMoreView";
+          import MMBottomNav from "@/components/mm/MMBottomNav";
+          import MMTopTabs from "@/components/mm/MMTopTabs";
+          import MMConfigPage from "@/components/mm/MMConfigPage";
+          import MMAccountManager from "@/components/mm/MMAccountManager";
+          import MMAccountsMenu from "@/components/mm/MMAccountsMenu";
+          import MMBackupSheet from "@/components/mm/MMBackupSheet";
+          import MMTotalStatsView from "@/components/mm/MMTotalStatsView";
+          import { getMonthStartDay, getPasscode, hasPasscode, getCarryOver, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
+          import BookmarksSheet from "@/components/mm/BookmarksSheet";
+          import MMLockScreen from "@/components/mm/MMLockScreen";
+          import AmountCalculator from "@/components/mm/AmountCalculator";
+          import MMTour from "@/components/mm/MMTour";
+          import MMFilterSheet from "@/components/mm/MMFilterSheet";
+          import MMFilterScreen from "@/components/mm/MMFilterScreen";
+          import MMCategoryDetail from "@/components/mm/MMCategoryDetail";
+          import MMHamadLedger from "@/components/mm/MMHamadLedger";
+          import MMAccountDetail from "@/components/mm/MMAccountDetail";
+
+          const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+          export default function MoneyManager() {
+            const [accounts, setAccounts] = useState([]);
+            const [balances, setBalances] = useState({});
+            const [budgets, setBudgets] = useState([]);
+            const [recurring, setRecurring] = useState([]);
+            const [nav, setNav] = useState("trans");
+            const [topTab, setTopTab] = useState("daily");
+            const [rangeType, setRangeType] = useState("monthly");
+            const [anchorDate, setAnchorDate] = useState(new Date());
+            const [customStart, setCustomStart] = useState(null);
+            const [customEnd, setCustomEnd] = useState(null);
+            const [monthlyData, setMonthlyData] = useState([]);
+            const [monthlyLoadedKey, setMonthlyLoadedKey] = useState(null);
+            const [lastMonthExp, setLastMonthExp] = useState(0);
+            const [transactions, setTransactions] = useState([]);
+            const [hasMore, setHasMore] = useState(false);
+            const [cursor, setCursor] = useState(null);
+            const [loading, setLoading] = useState(true);
+            const [loadingMore, setLoadingMore] = useState(false);
+
+            const [showAdd, setShowAdd] = useState(false);
+            const [showReconcile, setShowReconcile] = useState(false);
+            const [showRecurringMgr, setShowRecurringMgr] = useState(false);
+            const [showRecurringEdit, setShowRecurringEdit] = useState(false);
+            const [showExport, setShowExport] = useState(false);
+            const [showDrilldown, setShowDrilldown] = useState(false);
+            const [drilldown, setDrilldown] = useState({ category: "", subcategory: "" });
+            const [editTx, setEditTx] = useState(null);
+            const [prefillTx, setPrefillTx] = useState(null);
+            const [editRecurring, setEditRecurring] = useState(null);
+            const [showSettings, setShowSettings] = useState(false);
+            const [showConfig, setShowConfig] = useState(false);
+            const [showAccountMgr, setShowAccountMgr] = useState(false);
+            const [showAccountsMenu, setShowAccountsMenu] = useState(false);
+            const [showBackup, setShowBackup] = useState(false);
+            const [showTotalStats, setShowTotalStats] = useState(false);
+            const [showBookmarks, setShowBookmarks] = useState(false);
+            const [showCalc, setShowCalc] = useState(false);
+            const [showTour, setShowTour] = useState(false);
+            const [locked, setLocked] = useState(false);
+            const [settingsKey, setSettingsKey] = useState(0);
+            const [search, setSearch] = useState("");
+            const [showSearch, setShowSearch] = useState(false);
+            const [filter, setFilter] = useState(null);
+            const [showFilter, setShowFilter] = useState(false);
+            const [showFilterScreen, setShowFilterScreen] = useState(false);
+            const [showHamad, setShowHamad] = useState(false);
+            const [showJawad, setShowJawad] = useState(false);
+            const [selectedAccount, setSelectedAccount] = useState(null);
+            const [accountReload, setAccountReload] = useState(0);
+            const [showFabMenu, setShowFabMenu] = useState(false);
+            const [hamadUnverified, setHamadUnverified] = useState(0);
+            const [detail, setDetail] = useState({ category: "", subcategory: "", mode: "expense", total: 0, open: false });
+            const [noteSignal, setNoteSignal] = useState(0);
+            const [weekFilter, setWeekFilter] = useState(null);
+            const [carryOver, setCarryOver] = useState(0);
+            const [carryOverOn, setCarryOverOn] = useState(getCarryOver());
+
+            const year = anchorDate.getFullYear();
+            const month = anchorDate.getMonth();
+
+            const { start: rangeStartDate, end: rangeEndDate } = useMemo(
+              () => computeRange(rangeType, anchorDate, customStart, customEnd, getMonthStartDay()),
+              [rangeType, anchorDate, customStart, customEnd]
+            );
+            const rangeStart = rangeStartDate.toISOString();
+            const rangeEnd = rangeEndDate.toISOString();
+
+            const transferExpenseAccounts = useMemo(() => getTransferExpenseAccounts(), [settingsKey]);
+
+            const monthSummary = useMemo(() => {
+              const s = { income: 0, expense: 0 };
+              transactions.forEach((tx) => {
+                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
+                if (eff === "income") s.income += Number(tx.amount) || 0;
+                if (eff === "expense") s.expense += Number(tx.amount) || 0;
+              });
+              return s;
+            }, [transactions, transferExpenseAccounts]);
+
+            const categoryData = useMemo(() => {
+              const map = {};
+              transactions.forEach((tx) => {
+                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
+                if (eff !== "expense") return;
+                const cat = tx.category || "—";
+                if (!map[cat]) map[cat] = 0;
+                map[cat] += Number(tx.amount) || 0;
+              });
+              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+            }, [transactions, transferExpenseAccounts]);
+
+            const incomeCategoryData = useMemo(() => {
+              const map = {};
+              transactions.forEach((tx) => {
+                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
+                if (eff !== "income") return;
+                const cat = tx.category || "—";
+                if (!map[cat]) map[cat] = 0;
+                map[cat] += Number(tx.amount) || 0;
+              });
+              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+            }, [transactions, transferExpenseAccounts]);
+
+            const filteredTx = useMemo(() => applyMMFilter(transactions, filter), [transactions, filter]);
+
+            const searchSuggestions = useMemo(() => {
+              if (!search.trim()) return [];
+              const q = search.toLowerCase();
+              const seen = new Set();
+              const out = [];
+              for (const t of transactions) {
+                const fields = [t.note, t.detail, t.category, t.subcategory].filter(Boolean);
+                for (const f of fields) {
+                  const idx = f.toLowerCase().indexOf(q);
+                  if (idx >= 0 && !seen.has(f)) {
+                    seen.add(f);
+                    out.push({ text: f, pre: f.slice(0, idx), match: f.slice(idx, idx + q.length), post: f.slice(idx + q.length) });
+                  }
+                }
+                if (out.length >= 6) break;
+              }
+              return out;
+            }, [transactions, search]);
+
+            const dailyTotals = useMemo(() => {
+              const map = {};
+              filteredTx.forEach((tx) => {
+                const d = new Date(tx.date);
+                const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                if (!map[key]) map[key] = { income: 0, expense: 0 };
+                if (tx.type === "income") map[key].income += Number(tx.amount) || 0;
+                if (tx.type === "expense") map[key].expense += Number(tx.amount) || 0;
+              });
+              return map;
+            }, [filteredTx]);
+
+            const loadAccounts = useCallback(async () => {
+              const data = await base44.entities.MMAccount.list("sort_order", 100);
+              setAccounts(Array.isArray(data) ? data : []);
+              return Array.isArray(data) ? data : [];
+            }, []);
+
+            const loadBudgets = useCallback(async () => {
+              try { const data = await base44.entities.MMBudget.list("category", 100); setBudgets(Array.isArray(data) ? data : []); } catch (e) {}
+            }, []);
+
+            const loadRecurring = useCallback(async () => {
+              try { const data = await base44.entities.MMRecurring.list("-next_due_date", 200); setRecurring(Array.isArray(data) ? data : []); return Array.isArray(data) ? data : []; }
+              catch (e) { return []; }
+            }, []);
+
+            const loadBalances = useCallback(async (accts) => {
+              const [outflow, inflow] = await Promise.all([
+                base44.entities.MMTransaction.aggregate({ query: { type: { $in: ["expense", "transfer"] } }, groupBy: "from_account_name", sum: ["amount"] }),
+                base44.entities.MMTransaction.aggregate({ query: { type: { $in: ["income", "transfer"] } }, groupBy: "to_account_name", sum: ["amount"] }),
+              ]);
+              const map = {};
+              (accts || []).forEach((a) => { map[a.name] = Number(a.starting_balance) || 0; });
+              (outflow.rows || []).forEach((r) => { if (r.from_account_name) map[r.from_account_name] = (map[r.from_account_name] || 0) - (Number(r.sum_amount) || 0); });
+              (inflow.rows || []).forEach((r) => { if (r.to_account_name) map[r.to_account_name] = (map[r.to_account_name] || 0) + (Number(r.sum_amount) || 0); });
+              setBalances(map);
+            }, []);
+
+            const loadRangeData = useCallback(async () => {
+              setLoading(true);
+              try {
+                const txPage = await base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 500 });
+                setTransactions(txPage.items || []);
+                setHasMore(txPage.has_more || false);
+                setCursor(txPage.next_cursor || null);
+              } catch (e) {}
+              setLoading(false);
+            }, [rangeStart, rangeEnd]);
+
+            const CARRYOVER_START = "2022-09-01T00:00:00.000Z";
+            const loadCarryOver = useCallback(async () => {
+              try {
+                const agg = await base44.entities.MMTransaction.aggregate({
+                  query: { date: { $gte: CARRYOVER_START, $lt: rangeStart } },
+                  groupBy: "type",
+                  sum: ["amount"],
+                });
+                const inc = agg.rows?.find((r) => r.type === "income")?.sum_amount || 0;
+                const exp = agg.rows?.find((r) => r.type === "expense")?.sum_amount || 0;
+                setCarryOver(inc - exp);
+              } catch { setCarryOver(0); }
+            }, [rangeStart]);
+
+            const loadMonthlyTrend = useCallback(async () => {
+              try {
+                const sixMonthsAgo = new Date(year, month - 5, 1).toISOString();
+                const agg = await base44.entities.MMTransaction.aggregate({
+                  query: { date: { $gte: sixMonthsAgo } },
+                  dateBucket: { field: "date", unit: "month" },
+                  groupBy: "type",
+                  sum: ["amount"],
+                });
+                const map = {};
+                (agg.rows || []).forEach((r) => {
+                  const parts = String(r.date || "").split("-");
+                  const y = Number(parts[0]); const m = Number(parts[1]) - 1;
+                  if (isNaN(y) || isNaN(m)) return;
+                  const key = `${y}-${m}`;
+                  if (!map[key]) map[key] = { label: `${MONTH_SHORT[m]} ${String(y).slice(2)}`, income: 0, expense: 0, sort: y * 12 + m };
+                  if (r.type === "income") map[key].income = Number(r.sum_amount) || 0;
+                  if (r.type === "expense") map[key].expense = Number(r.sum_amount) || 0;
+                });
+                const arr = Object.values(map).sort((a, b) => a.sort - b.sort);
+                setMonthlyData(arr);
+                setMonthlyLoadedKey(`${year}-${month}`);
+                const lmSort = year * 12 + (month - 1);
+                const lmRow = arr.find((m) => m.sort === lmSort);
+                setLastMonthExp(lmRow ? lmRow.expense : 0);
+              } catch (e) { setMonthlyData([]); }
+            }, [year, month]);
+
+            const processDueRecurring = useCallback(async (recs) => {
+              const now = new Date();
+              const due = (recs || []).filter((r) => r.status === "active" && r.next_due_date && new Date(r.next_due_date) <= now);
+              if (due.length === 0) return false;
+              let createdAny = false;
+              for (const r of due) {
+                if (r.mode === "auto") {
+                  let next = new Date(r.next_due_date);
+                  let count = 0; const limit = 12;
+                  while (next <= now && count < limit) {
+                    try { await base44.entities.MMTransaction.create(buildTxFromRecurring(r, next)); createdAny = true; } catch (e) { break; }
+                    next = advanceDueDate(next, r.frequency, r.frequency_interval || 1, r.day_of_month);
+                    count++;
+                  }
+                  try { await base44.entities.MMRecurring.update(r.id, { next_due_date: next.toISOString(), last_created_date: new Date().toISOString() }); } catch (e) {}
+                } else if (r.mode === "reminder") {
+                  try { await base44.entities.MMRecurring.update(r.id, { pending_approval: true }); } catch (e) {}
+                }
+              }
+              return createdAny;
+            }, []);
+
+            const toggleBookmark = useCallback(async (tx) => {
+              const newVal = !tx.is_bookmarked;
+              setTransactions((prev) => prev.map((t) => (t.id === tx.id ? { ...t, is_bookmarked: newVal } : t)));
+              try { await base44.entities.MMTransaction.update(tx.id, { is_bookmarked: newVal }); }
+              catch (e) { setTransactions((prev) => prev.map((t) => (t.id === tx.id ? { ...t, is_bookmarked: !newVal } : t))); }
+            }, []);
+
+            const loadMore = async () => {
+              if (!hasMore || loadingMore) return;
+              setLoadingMore(true);
+              try {
+                const page = await base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 500, cursor });
+                setTransactions((prev) => [...prev, ...(page.items || [])]);
+                setHasMore(page.has_more || false);
+                setCursor(page.next_cursor || null);
+              } catch (e) {}
+              setLoadingMore(false);
+            };
+
+            const refreshHamadBadge = useCallback(async () => {
+              try {
+                const c = await base44.entities.DailyHisab.count({ verified: { $ne: true } });
+                setHamadUnverified(Number(c) || 0);
+              } catch (e) {}
+            }, []);
+
+            useEffect(() => {
+              (async () => {
+                const accts = await loadAccounts();
+                const recs = await loadRecurring();
+                const createdAny = await processDueRecurring(recs);
+                await Promise.all([loadBalances(accts), loadBudgets(), refreshHamadBadge()]);
+                if (createdAny) loadRecurring();
+              })();
+            }, []);
+
+            useEffect(() => { loadRangeData(); }, [loadRangeData]);
+            useEffect(() => { loadCarryOver(); }, [loadCarryOver]);
+            useEffect(() => { if (hasPasscode() && !sessionStorage.getItem("mm_unlocked")) setLocked(true); }, []);
+            useEffect(() => {
+              if ((topTab === "monthly" || topTab === "total") && monthlyLoadedKey !== `${year}-${month}`) loadMonthlyTrend();
+            }, [topTab, year, month, monthlyLoadedKey, loadMonthlyTrend]);
+
+            const handleEdit = (tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); };
+            const handleQuickAdd = (tx) => { setPrefillTx(tx); setEditTx(null); setShowBookmarks(false); setShowAdd(true); };
+            const onSaved = () => { setShowAdd(false); setEditTx(null); setPrefillTx(null); loadBalances(accounts); loadRangeData(); setAccountReload((v) => v + 1); };
+            const onSettingsSaved = () => { setSettingsKey((k) => k + 1); setCarryOverOn(getCarryOver()); loadRangeData(); };
+            const onRecurringSaved = () => { setShowRecurringEdit(false); setEditRecurring(null); loadRecurring(); loadBalances(accounts); loadRangeData(); };
+
+            const openDrilldown = (category, mode = "expense") => {
+              const total = mode === "income" ? monthSummary.income : monthSummary.expense;
+              setDetail({ category, subcategory: "", mode, total, open: true });
+            };
+
+            const openWeek = (startISO, endISO) => {
+              setWeekFilter({ start: startISO, end: endISO });
+              setTopTab("daily");
+            };
+
+            useEffect(() => { setWeekFilter(null); }, [rangeStart, rangeEnd]);
+
+            useEffect(() => {
+              setCustomStart(null);
+              setCustomEnd(null);
+              if (nav !== "trans") { setRangeType("monthly"); return; }
+              setRangeType(topTab === "monthly" ? "annually" : "monthly");
+            }, [topTab, nav]);
+
+            const dailyTransactions = useMemo(() => {
+              if (!weekFilter) return transactions;
+              const s = new Date(weekFilter.start).getTime();
+              const e = new Date(weekFilter.end).getTime();
+              return transactions.filter((tx) => { const t = new Date(tx.date).getTime(); return t >= s && t <= e; });
+            }, [transactions, weekFilter]);
+
+            const setCustomRange = (start, end) => {
+              setCustomStart(start);
+              setCustomEnd(end);
+              if (start) setAnchorDate(start);
+            };
+
+            const applyPeriod = (period) => {
+              const now = new Date();
+              if (period === "last_month") {
+                setCustomStart(null); setCustomEnd(null); setRangeType("monthly");
+                setAnchorDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+              } else if (period === "last_3_months") {
+                const s = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+                const e = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+                setRangeType("period"); setCustomStart(s); setCustomEnd(e); setAnchorDate(s);
+              } else if (period === "this_year") {
+                setCustomStart(null); setCustomEnd(null); setRangeType("annually"); setAnchorDate(now);
+              } else {
+                setCustomStart(null); setCustomEnd(null); setRangeType("monthly"); setAnchorDate(now);
+              }
+            };
+
+            const onMoreAction = (key) => {
+              switch (key) {
+                case "config": setShowConfig(true); break;
+                case "accounts": setShowAccountsMenu(true); break;
+                case "passcode": setShowConfig(true); break;
+                case "calc": setShowCalc(true); break;
+                case "pc": setShowRecurringMgr(true); break;
+                case "backup": setShowBackup(true); break;
+                case "feedback": alert("Feedback — thanks for using Money Manager!"); break;
+                case "help": alert("Need help? Add transactions with +, set budgets in Total, recurring in PC Manager."); break;
+                case "recommend": { try { navigator.share?.({ title: "Money Manager", url: window.location.href })?.catch?.(() => {}); } catch (e) {} break; }
+                default: break;
+              }
+            };
+
+            if (loading && transactions.length === 0) return (
+              <div className="flex items-center justify-center h-64">
+                <div className="w-7 h-7 border-[3px] border-border border-t-primary rounded-full animate-spin" />
+              </div>
+            );
+
+            const monthBalance = monthSummary.income - monthSummary.expense;
+            const carryAsset = carryOverOn ? Math.max(carryOver, 0) : 0;
+            const carryExpense = carryOverOn ? Math.max(-carryOver, 0) : 0;
+            const displayIncome = monthSummary.income + carryAsset;
+            const displayExpense = monthSummary.expense + carryExpense;
+            const totalWithCarry = displayIncome - displayExpense;
+
+            return (
+              <div className="pb-28 min-h-screen">
+                {!(nav === "accounts" && (selectedAccount || showTotalStats)) && (
+                  <div className="sticky top-0 z-20 bg-background">
+                    <MMDateRangeBar
+                      rangeType={rangeType}
+                      setRangeType={setRangeType}
+                      anchorDate={anchorDate}
+                      setAnchorDate={setAnchorDate}
+                      customStart={customStart}
+                      customEnd={customEnd}
+                      setCustomRange={setCustomRange}
+                      rangeStart={rangeStartDate}
+                      rangeEnd={rangeEndDate}
+                      compact={nav === "stats"}
+                      lockType={nav === "trans"}
+                    />
+                    {showSearch && (
+                      <div className="px-1 mb-2 pt-1">
+                        <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-2 flex-1">
+                            <Search size={16} className="text-muted-foreground shrink-0" />
+                            <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)}
+                              placeholder="Search transactions · تلاش"
+                              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
+                            {search && <button onClick={() => setSearch("")} className="p-1 rounded text-muted-foreground"><X size={14} /></button>}
+                          </div>
+                          <button onClick={() => { setShowSearch(false); setSearch(""); }} className="p-2 rounded-lg bg-card border border-border text-foreground active:scale-95">
+                            <X size={18} />
+                          </button>
+                        </div>
+                        {searchSuggestions.length > 0 && (
+                          <div className="mt-1.5 bg-card border border-border rounded-xl overflow-hidden">
+                            {searchSuggestions.map((s) => (
+                              <button key={s.text} onClick={() => setSearch(s.text)}
+                                className="w-full text-left px-3 py-2 text-sm text-foreground border-b border-border last:border-0 active:bg-secondary/50 truncate">
+                                <span>{s.pre}</span><span className="font-bold" style={{ color: CORAL }}>{s.match}</span><span>{s.post}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {nav === "trans" && (
+                      <>
+                        {topTab !== "monthly" && (
+                          <>
+                          {!weekFilter && carryOverOn && (
+                            <div className="flex items-center justify-between px-3 py-2 mx-1 mb-1 mt-1 rounded-xl bg-secondary/60 border border-border">
+                              <span className="text-xs font-bold text-muted-foreground">Carry-over · بقیہ</span>
+                              <span className="text-sm font-bold tabular-nums" style={{ color: carryOver >= 0 ? BLUE : CORAL }}>{carryOver >= 0 ? "+" : "-"}{formatRs(Math.abs(carryOver))}</span>
+                            </div>
+                          )}
+                          <div className="grid grid-cols-3 gap-2 mb-2 px-1 pt-1">
+                            <div className="bg-card rounded-xl border border-border p-2.5 text-center">
+                              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Income</p>
+                              <p className="text-sm font-bold tabular-nums" style={{ color: BLUE }}>{formatRs(displayIncome)}</p>
+                            </div>
+                            <div className="bg-card rounded-xl border border-border p-2.5 text-center">
+                              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Expenses</p>
+                              <p className="text-sm font-bold tabular-nums" style={{ color: CORAL }}>{formatRs(displayExpense)}</p>
+                            </div>
+                            <div className="bg-card rounded-xl border border-border p-2.5 text-center">
+                              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Total</p>
+                              <p className="text-sm font-bold tabular-nums" style={{ color: totalWithCarry >= 0 ? BLUE : CORAL }}>{formatRs(totalWithCarry)}</p>
+                            </div>
+                          </div>
+                          </>
+                        )}
+                        <MMTopTabs value={topTab} onChange={setTopTab} badges={{}} />
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className="pt-3">
+                  {nav === "trans" && topTab === "daily" && (
+                    <MMDailyLedger transactions={dailyTransactions} onEdit={handleEdit}
+                      hasMore={weekFilter ? false : hasMore} loadingMore={loadingMore} onLoadMore={loadMore}
+                      onToggleBookmark={toggleBookmark} search={search} filter={filter}
+                      carryOver={null} monthNet={monthBalance} />
+                  )}
+                  {nav === "trans" && topTab === "calendar" && (
+                    <MMCalendarView dailyTotals={dailyTotals} year={year} month={month} />
+                  )}
+                  {nav === "trans" && topTab === "monthly" && (
+                    <MMMonthlyView year={year} month={month} setAnchorDate={setAnchorDate} onOpenWeek={openWeek} />
+                  )}
+                  {nav === "trans" && topTab === "total" && (
+                    <MMTotalView transactions={transactions} accounts={accounts} balances={balances} budgets={budgets}
+                      monthStart={rangeStart} monthEnd={rangeEnd} lastMonthExp={lastMonthExp}
+                      carryOver={carryOverOn ? carryOver : null}
+                      onBudgetSetting={() => setShowConfig(true)} onExport={() => setShowExport(true)} />
+                  )}
+                  {nav === "trans" && topTab === "note" && <MMNoteView addSignal={noteSignal} />}
+
+                  {nav === "stats" && (
+                    <MMStatsView
+                      incomeData={incomeCategoryData} expenseData={categoryData}
+                      incomeTotal={monthSummary.income} expenseTotal={monthSummary.expense}
+                      onDrilldown={(cat, mode) => openDrilldown(cat, mode)} />
+                  )}
+                  {nav === "accounts" && (
+                    selectedAccount ? (
+                      <MMAccountDetail account={selectedAccount} accounts={accounts} balances={balances}
+                        onBack={() => setSelectedAccount(null)} onEdit={handleEdit}
+                        onEditAccount={() => setShowAccountMgr(true)}
+                        reloadSignal={accountReload} />
+                    ) : (
+                      <>
+                        {!showTotalStats && (
+                          <div className="flex items-center justify-end px-3 mb-1">
+                            <button onClick={() => setShowTotalStats(true)}
+                              className="p-2 rounded-lg border border-border bg-card text-foreground active:scale-95 transition-transform" title="Total Stats">
+                              <BarChart3 size={16} />
+                            </button>
+                          </div>
+                        )}
+                        {showTotalStats
+                          ? <MMTotalStatsView accounts={accounts} balances={balances} onClose={() => setShowTotalStats(false)} />
+                          : <MMAccountsView accounts={accounts} balances={balances} onOpenAccount={setSelectedAccount} />}
+                      </>
+                    )
+                  )}
+                  {nav === "more" && <MMMoreView onAction={onMoreAction} />}
+                </div>
+
+                <button onClick={() => setShowReconcile(true)}
+                  className="fixed right-4 z-30 w-11 h-11 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform"
+                  style={{ bottom: "84px" }}
+                  title="Daily Sale Reconcile">
+                  <Store size={20} />
+                </button>
+
+                <div className="fixed left-4 bottom-[78px] z-30 flex flex-col gap-2">
+                  <button onClick={() => setShowBookmarks(true)} className="w-10 h-10 rounded-full bg-card border border-border text-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform relative" title="Bookmarks">
+                    <Star size={18} />
+                    {transactions.filter((t) => t.is_bookmarked).length > 0 && (
+                      <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    )}
+                  </button>
+                  <button onClick={() => { setNav("trans"); setTopTab("daily"); setShowSearch(true); }} className="w-10 h-10 rounded-full bg-card border border-border text-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform" title="Search">
+                    <Search size={18} />
+                  </button>
+                  <button onClick={() => { setNav("trans"); setShowFilterScreen(true); }} className="w-10 h-10 rounded-full bg-card border border-border text-foreground flex items-center justify-center shadow-lg active:scale-95 transition-transform" title="Filter">
+                    <SlidersHorizontal size={18} />
+                  </button>
+                </div>
+
+                {showFabMenu && <div className="fixed inset-0 z-40" onClick={() => setShowFabMenu(false)} />}
+                {showFabMenu && (
+                  <div className="fixed right-4 z-[41] flex flex-col items-end gap-2" style={{ bottom: "138px" }}>
+                    <button onClick={() => { setShowHamad(true); setShowFabMenu(false); }}
+                      className="flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-full bg-card border border-border shadow-lg active:scale-95 transition-transform relative">
+                      {hamadUnverified > 0 && (
+                        <span className="absolute -top-1 -left-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center">{hamadUnverified}</span>
+                      )}
+                      <span className="text-xs font-semibold text-foreground">Hamad Ahmad</span>
+                      <span className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center"><User size={15} /></span>
+                    </button>
+                    <button onClick={() => { setShowJawad(true); setShowFabMenu(false); }}
+                      className="flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-full bg-card border border-border shadow-lg active:scale-95 transition-transform">
+                      <span className="text-xs font-semibold text-foreground">Jawad Ahmad</span>
+                      <span className="w-8 h-8 rounded-full bg-sky-500 text-white flex items-center justify-center"><User size={15} /></span>
+                    </button>
+                    <button onClick={() => {
+                        setShowFabMenu(false);
+                        if (nav === "trans" && topTab === "note") { setNoteSignal((s) => s + 1); }
+                        else { setEditTx(null); setPrefillTx(null); setShowAdd(true); }
+                      }}
+                      className="flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-full bg-card border border-border shadow-lg active:scale-95 transition-transform">
+                      <span className="text-xs font-semibold text-foreground">{nav === "trans" && topTab === "note" ? "Add Note" : "Add Transaction"}</span>
+                      <span className="w-8 h-8 rounded-full text-white flex items-center justify-center" style={{ background: CORAL }}><Plus size={15} /></span>
+                    </button>
+                  </div>
+                )}
+                <button onClick={() => setShowFabMenu((v) => !v)}
+                  className="fixed right-4 z-[42] w-14 h-14 rounded-full text-white flex items-center justify-center shadow-xl active:scale-95 transition-transform"
+                  style={{ bottom: "72px", background: nav === "trans" && topTab === "note" ? "#0FA36E" : CORAL }}
+                  title={nav === "trans" && topTab === "note" ? "Add note" : "Add transaction / Hamad / Jawad"}>
+                  <Plus size={26} className={`transition-transform ${showFabMenu ? "rotate-45" : ""}`} />
+                </button>
+
+                <MMBottomNav value={nav} onChange={(v) => {
+                  setNav(v);
+                  setAnchorDate(new Date());
+                  setCustomStart(null);
+                  setCustomEnd(null);
+                }} />
+
+                <AddTransactionSheet key={settingsKey} open={showAdd} onOpenChange={setShowAdd} accounts={accounts} onSaved={onSaved} editTx={editTx} prefillTx={prefillTx} />
+                <ReconcileSaleSheet open={showReconcile} onOpenChange={setShowReconcile} accounts={accounts} onSaved={onSaved} />
+                <MMRecurringManager open={showRecurringMgr} onOpenChange={setShowRecurringMgr} recurring={recurring}
+                  onAdd={() => { setEditRecurring(null); setShowRecurringMgr(false); setShowRecurringEdit(true); }}
+                  onEdit={(r) => { setEditRecurring(r); setShowRecurringMgr(false); setShowRecurringEdit(true); }}
+                  onSaved={() => { loadRecurring(); loadBalances(accounts); loadRangeData(); }} />
+                <MMRecurringSheet open={showRecurringEdit} onOpenChange={setShowRecurringEdit} accounts={accounts} onSaved={onRecurringSaved} editRecurring={editRecurring} />
+                <MMExportSheet open={showExport} onOpenChange={setShowExport} accounts={accounts} balances={balances} transactions={transactions} budgets={budgets} recurring={recurring} />
+                <MMCategoryDrilldown open={showDrilldown} onOpenChange={setShowDrilldown} category={drilldown.category} subcategory={drilldown.subcategory} transactions={transactions} onEdit={handleEdit} />
+                <MMConfigPage open={showConfig || showSettings} onClose={() => { setShowConfig(false); setShowSettings(false); }} onSaved={onSettingsSaved} onStartTour={() => setShowTour(true)} />
+                <MMAccountManager open={showAccountMgr} onClose={() => setShowAccountMgr(false)} accounts={accounts} onSaved={async () => { const accts = await loadAccounts(); await loadBalances(accts); }} />
+                <MMAccountsMenu open={showAccountsMenu} onClose={() => setShowAccountsMenu(false)} accounts={accounts} onReload={async () => { const accts = await loadAccounts(); await loadBalances(accts); }} onNav={(v) => { setShowAccountsMenu(false); setNav(v); setAnchorDate(new Date()); setCustomStart(null); setCustomEnd(null); }} />
+                <MMBackupSheet open={showBackup} onClose={() => setShowBackup(false)} accounts={accounts} balances={balances} transactions={transactions} budgets={budgets} recurring={recurring}
+                  onReload={async () => { const accts = await loadAccounts(); await Promise.all([loadBalances(accts), loadBudgets(), loadRecurring()]); loadRangeData(); }} />
+                <BookmarksSheet open={showBookmarks} onOpenChange={setShowBookmarks} transactions={transactions} onQuickAdd={handleQuickAdd} />
+                <MMFilterSheet open={showFilter} onOpenChange={setShowFilter} accounts={accounts} filter={filter} onApply={setFilter} />
+                <MMFilterScreen open={showFilterScreen} onClose={() => setShowFilterScreen(false)} accounts={accounts}
+                  monthDate={anchorDate}
+                  onApply={(f) => { setFilter(f); if (f.period) applyPeriod(f.period); }} initialFilter={filter} />
+                <MMCategoryDetail open={detail.open} onClose={() => setDetail((d) => ({ ...d, open: false }))}
+                  category={detail.category} subcategory={detail.subcategory} mode={detail.mode} total={detail.total}
+                  transactions={transactions}
+                  rangeLabel={`${new Date(rangeStart).toLocaleDateString("en-GB")} ~ ${new Date(new Date(rangeEnd).getTime() - 86400000).toLocaleDateString("en-GB")}`} />
+                <MMHamadLedger open={showHamad} operator="Hamad" onClose={() => { setShowHamad(false); refreshHamadBadge(); }} onVerified={() => { refreshHamadBadge(); loadBalances(accounts); loadRangeData(); }} />
+                <MMHamadLedger open={showJawad} operator="Jawad" onClose={() => setShowJawad(false)} onVerified={() => { loadBalances(accounts); loadRangeData(); }} />
+                <AmountCalculator open={showCalc} onOpenChange={setShowCalc} onApply={() => {}} initial="" />
+                <MMTour open={showTour} onClose={() => setShowTour(false)} />
+                {locked && <MMLockScreen passcode={getPasscode()} onUnlock={() => { sessionStorage.setItem("mm_unlocked", "1"); setLocked(false); }} />}
+              </div>
+            );
+          }
           EOF
 
           cat > src/lib/driveSync.js <<'EOF'
@@ -311,7 +1012,7 @@ jobs:
             const entities = {};
             const names = window.__jlcStorage
               ? await window.__jlcStorage.getAllEntityNames()
-              : ['Orders', 'Stock', 'Khata', 'Hisab'];
+              : ['Orders', 'Stock', 'Khata', 'Hisab', 'MMTransaction'];
             for (const name of names) {
               const rows = window.__jlcStorage
                 ? await window.__jlcStorage.getEntityRows(name)
@@ -329,6 +1030,9 @@ jobs:
               if (Array.isArray(rows) && window.__jlcStorage) {
                 await window.__jlcStorage.setEntityRows(name, rows);
               }
+            }
+            if (Array.isArray(entitiesObj.Hisab) && !entitiesObj.MMTransaction && window.__jlcStorage) {
+              await window.__jlcStorage.setEntityRows('MMTransaction', entitiesObj.Hisab);
             }
           }
 
@@ -362,7 +1066,7 @@ jobs:
             const wb = XLSX.utils.book_new();
             const names = window.__jlcStorage
               ? await window.__jlcStorage.getAllEntityNames()
-              : ['Orders', 'Stock', 'Khata', 'Hisab'];
+              : ['Orders', 'Stock', 'Khata', 'Hisab', 'MMTransaction'];
             for (const sheet of names) {
               const rows = window.__jlcStorage
                 ? await window.__jlcStorage.getEntityRows(sheet)
@@ -394,13 +1098,19 @@ jobs:
             const buf = await file.arrayBuffer();
             const wb = XLSX.read(buf, { type: 'array' });
             const summary = {};
+            let hisabRows = null;
             for (const sheetName of wb.SheetNames) {
               const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
               const rows = rawRows.map(normalizeImportedRow);
               if (window.__jlcStorage) {
                 await window.__jlcStorage.setEntityRows(sheetName, rows);
               }
+              if (sheetName === 'Hisab') hisabRows = rows;
               summary[sheetName] = rows.length;
+            }
+            if (Array.isArray(hisabRows) && !summary.MMTransaction && window.__jlcStorage) {
+              await window.__jlcStorage.setEntityRows('MMTransaction', hisabRows);
+              summary.MMTransaction = hisabRows.length;
             }
             return summary;
           }
