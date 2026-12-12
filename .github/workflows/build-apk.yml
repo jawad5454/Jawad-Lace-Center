@@ -38,8 +38,10 @@ jobs:
 
           export const DEFAULT_EXPENSE_CATEGORIES = [
             { category: "R100%POSSIBLE", subcategories: [], savings: "100" },
-            { category: "R50%POSSIBLE", subcategories: [], savings: "50" },
-            { category: "R0%POSSIBLE", subcategories: [], savings: "0" },
+            { category: "R50%POSSIBLE", subcategories: ["Lunch", "Child's", "House Expenses", "Others", "Self Development"], savings: "50" },
+            { category: "R0%POSSIBLE", subcategories: ["Al Buraq Expenses", "Wife", "House Expenses", "Sadaqat", "Internet", "WI-FI Bill", "Self Development", "Home Personal Expenses", "Education"], savings: "0" },
+            { category: "Business", subcategories: [], savings: "0" },
+            { category: "Pension", subcategories: [], savings: "0" },
             { category: "Lost", subcategories: [], savings: "0" },
             { category: "Other's", subcategories: [], savings: "0" },
             { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
@@ -122,6 +124,14 @@ jobs:
             return transactions.filter((tx) => {
               if (filter.type && tx.type !== filter.type) return false;
               if (filter.category && tx.category !== filter.category) return false;
+              if (filter.categories && Array.isArray(filter.categories) && filter.categories.length > 0) {
+                if (!filter.categories.includes(tx.category)) return false;
+              }
+              if (filter.accounts && Array.isArray(filter.accounts) && filter.accounts.length > 0) {
+                const hitFrom = filter.accounts.includes(tx.from_account_name);
+                const hitTo = filter.accounts.includes(tx.to_account_name);
+                if (!hitFrom && !hitTo) return false;
+              }
               if (filter.account && tx.from_account_name !== filter.account && tx.to_account_name !== filter.account) return false;
               return true;
             });
@@ -131,11 +141,15 @@ jobs:
           cat > src/lib/mmSettings.js <<'EOF'
           import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES } from "./mmCategories";
 
+          const SUBCAT_KEY = "mm_subcategory_enabled";
+          const CARRY_KEY = "mm_carry_over";
+          const MONTH_START_KEY = "mm_month_start_day";
+
           export function getMonthStartDay() {
-            try { return Number(localStorage.getItem("mm_month_start_day")) || 1; } catch { return 1; }
+            try { return Number(localStorage.getItem(MONTH_START_KEY)) || 1; } catch { return 1; }
           }
           export function setMonthStartDay(day) {
-            try { localStorage.setItem("mm_month_start_day", String(day || 1)); } catch {}
+            try { localStorage.setItem(MONTH_START_KEY, String(day || 1)); } catch {}
           }
           export function hasPasscode() {
             try { return Boolean(localStorage.getItem("mm_passcode")); } catch { return false; }
@@ -144,10 +158,22 @@ jobs:
             try { return localStorage.getItem("mm_passcode") || ""; } catch { return ""; }
           }
           export function getCarryOver() {
-            try { return localStorage.getItem("mm_carry_over") === "1"; } catch { return false; }
+            try {
+              const v = localStorage.getItem(CARRY_KEY);
+              return v === null ? true : v === "1";
+            } catch { return true; }
           }
           export function setCarryOver(val) {
-            try { localStorage.setItem("mm_carry_over", val ? "1" : "0"); } catch {}
+            try { localStorage.setItem(CARRY_KEY, val ? "1" : "0"); } catch {}
+          }
+          export function getSubcategoryEnabled() {
+            try {
+              const v = localStorage.getItem(SUBCAT_KEY);
+              return v === null ? true : v === "1";
+            } catch { return true; }
+          }
+          export function setSubcategoryEnabled(val) {
+            try { localStorage.setItem(SUBCAT_KEY, val ? "1" : "0"); } catch {}
           }
           export function getTransferExpenseAccounts() {
             try { return JSON.parse(localStorage.getItem("mm_transfer_exp_accts") || "[]"); } catch { return []; }
@@ -165,18 +191,24 @@ jobs:
           export function getEffectiveIncomeCategories() {
             return DEFAULT_INCOME_CATEGORIES;
           }
-          export function getSubcategoryEnabled() {
-            return true;
-          }
           EOF
 
           cat > src/components/mm/MMDateRangeBar.jsx <<'EOF'
           import React from "react";
-          import { ChevronLeft, ChevronRight } from "lucide-react";
+          import { ChevronLeft, ChevronRight, Star, Search, SlidersHorizontal } from "lucide-react";
 
-          const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-          export default function MMDateRangeBar({ rangeType, setRangeType, anchorDate, setAnchorDate, lockType }) {
+          export default function MMDateRangeBar({
+            rangeType,
+            setRangeType,
+            anchorDate,
+            setAnchorDate,
+            lockType,
+            onToggleSearch,
+            onOpenFilter,
+            hasActiveFilter
+          }) {
             const d = new Date(anchorDate || Date.now());
             const step = (dir) => {
               if (rangeType === "annually") {
@@ -194,18 +226,34 @@ jobs:
             return (
               <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card">
                 <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg border border-border bg-background"><ChevronLeft size={16} /></button>
-                  <span className="px-2 text-sm font-bold">{label}</span>
-                  <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg border border-border bg-background"><ChevronRight size={16} /></button>
-                  <button type="button" onClick={() => setAnchorDate(new Date())} className="ml-1 px-2 py-1 text-[11px] font-semibold rounded-lg border border-border bg-background">Today</button>
+                  <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg bg-transparent"><ChevronLeft size={18} /></button>
+                  <span className="px-1.5 text-sm font-bold">{label}</span>
+                  <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg bg-transparent"><ChevronRight size={18} /></button>
+                  {!lockType && setRangeType && (
+                    <select value={rangeType} onChange={(e) => setRangeType(e.target.value)} className="ml-1 text-xs border border-border rounded-lg px-2 py-1 bg-background">
+                      <option value="monthly">Monthly</option>
+                      <option value="annually">Yearly</option>
+                      <option value="weekly">Weekly</option>
+                    </select>
+                  )}
                 </div>
-                {!lockType && setRangeType && (
-                  <select value={rangeType} onChange={(e) => setRangeType(e.target.value)} className="text-xs border border-border rounded-lg px-2 py-1 bg-background">
-                    <option value="monthly">Monthly</option>
-                    <option value="annually">Yearly</option>
-                    <option value="weekly">Weekly</option>
-                  </select>
-                )}
+
+                <div className="flex items-center gap-2.5">
+                  <button type="button" onClick={() => setAnchorDate(new Date())} className="p-1.5" title="Bookmark / Today">
+                    <Star size={18} />
+                  </button>
+                  <button type="button" onClick={() => onToggleSearch && onToggleSearch()} className="p-1.5" title="Search">
+                    <Search size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenFilter && onOpenFilter()}
+                    className={`p-1.5 rounded-lg ${hasActiveFilter ? "bg-red-600 text-white" : ""}`}
+                    title="Filter"
+                  >
+                    <SlidersHorizontal size={18} />
+                  </button>
+                </div>
               </div>
             );
           }
@@ -224,17 +272,20 @@ jobs:
 
           export default function MMTopTabs({ value, onChange }) {
             return (
-              <div className="grid grid-cols-5 gap-1 px-2 py-1.5 bg-card border-b border-border">
-                {TABS.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onChange(t.id)}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${value === t.id ? "bg-slate-900 text-white" : "text-muted-foreground"}`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+              <div className="grid grid-cols-5 bg-card border-b border-border">
+                {TABS.map((t) => {
+                  const active = value === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onChange(t.id)}
+                      className={`py-2.5 text-xs font-bold border-b-2 transition-colors ${active ? "border-red-500 text-slate-900" : "border-transparent text-muted-foreground"}`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
               </div>
             );
           }
@@ -281,11 +332,28 @@ jobs:
 
           const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-          export default function MMDailyLedger({ transactions = [], onEdit, hasMore, loadingMore, onLoadMore, search = "", filter = null }) {
+          export default function MMDailyLedger({
+            transactions = [],
+            onEdit,
+            hasMore,
+            loadingMore,
+            onLoadMore,
+            search = "",
+            filter = null,
+            carryOver = 0,
+            carryOverOn = true,
+            year,
+            month
+          }) {
             const grouped = useMemo(() => {
               const q = search.trim().toLowerCase();
               const list = transactions.filter((t) => {
                 if (filter?.type && t.type !== filter.type) return false;
+                if (filter?.categories?.length && !filter.categories.includes(t.category)) return false;
+                if (filter?.accounts?.length) {
+                  const ok = filter.accounts.includes(t.from_account_name) || filter.accounts.includes(t.to_account_name);
+                  if (!ok) return false;
+                }
                 if (!q) return true;
                 return [t.note, t.detail, t.category, t.subcategory, t.from_account_name, t.to_account_name]
                   .filter(Boolean)
@@ -318,57 +386,83 @@ jobs:
               return Object.values(map).sort((a, b) => (a.key < b.key ? 1 : -1));
             }, [transactions, search, filter]);
 
-            if (!grouped.length) {
-              return <div className="p-8 text-center text-sm text-muted-foreground">No transactions in this period. Tap + to add.</div>;
-            }
+            const showCarryLine = carryOverOn && Number(carryOver) !== 0;
+            const mmLabel = `${String((month ?? new Date().getMonth()) + 1).padStart(2, "0")}.${year ?? new Date().getFullYear()}`;
 
             return (
               <div className="px-2.5 space-y-3 pb-24">
-                {grouped.map((g) => (
-                  <div key={g.key} className="bg-card border border-border rounded-xl overflow-hidden">
+                {showCarryLine && (
+                  <div className="bg-card border border-border rounded-xl overflow-hidden">
                     <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs">
                       <div className="flex items-center gap-2">
-                        <span className="text-base font-extrabold text-slate-900">{g.dayNum}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">{g.weekDay}</span>
-                        <span className="text-muted-foreground font-medium">{g.monthYear}</span>
+                        <span className="text-base font-extrabold text-slate-900">01</span>
+                        <span className="text-muted-foreground font-medium">{mmLabel}</span>
                       </div>
                       <div className="flex items-center gap-3 font-bold">
-                        <span style={{ color: BLUE }}>{formatRs(g.income)}</span>
-                        <span style={{ color: CORAL }}>{formatRs(g.expense)}</span>
+                        <span style={{ color: BLUE }}>{formatRs(carryOver > 0 ? carryOver : 0)}</span>
+                        <span style={{ color: CORAL }}>{formatRs(carryOver < 0 ? Math.abs(carryOver) : 0)}</span>
                       </div>
                     </div>
-
-                    <div className="divide-y divide-border">
-                      {g.items.map((tx) => {
-                        const isInc = tx.type === "income";
-                        const isTr = tx.type === "transfer";
-                        const accLine = isTr
-                          ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}`
-                          : (tx.from_account_name || tx.to_account_name || "");
-                        return (
-                          <button
-                            key={tx.id}
-                            type="button"
-                            onClick={() => onEdit && onEdit(tx)}
-                            className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 active:bg-slate-50"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-slate-500">{tx.category || tx.type}</span>
-                                {tx.subcategory && <span className="text-[11px] text-muted-foreground truncate">· {tx.subcategory}</span>}
-                              </div>
-                              <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.detail || tx.category || tx.type}</div>
-                              {accLine && <div className="text-[11px] text-muted-foreground truncate">{accLine}</div>}
-                            </div>
-                            <div className="text-sm font-extrabold shrink-0" style={{ color: isInc ? BLUE : isTr ? "#334155" : CORAL }}>
-                              {isInc ? "+" : isTr ? "" : "-"}{formatRs(tx.amount)}
-                            </div>
-                          </button>
-                        );
-                      })}
+                    <div className="px-3 py-2.5 flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground font-semibold">Carry-over</span>
+                      <span className="font-extrabold" style={{ color: carryOver >= 0 ? BLUE : CORAL }}>
+                        {formatRs(carryOver)}
+                      </span>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {!grouped.length ? (
+                  <div className="p-6 text-center text-sm text-muted-foreground bg-card border border-border rounded-xl">
+                    No transactions in this period. Tap + to add.
+                  </div>
+                ) : (
+                  grouped.map((g) => (
+                    <div key={g.key} className="bg-card border border-border rounded-xl overflow-hidden">
+                      <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-extrabold text-slate-900">{g.dayNum}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">{g.weekDay}</span>
+                          <span className="text-muted-foreground font-medium">{g.monthYear}</span>
+                        </div>
+                        <div className="flex items-center gap-3 font-bold">
+                          <span style={{ color: BLUE }}>{formatRs(g.income)}</span>
+                          <span style={{ color: CORAL }}>{formatRs(g.expense)}</span>
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-border">
+                        {g.items.map((tx) => {
+                          const isInc = tx.type === "income";
+                          const isTr = tx.type === "transfer";
+                          const accLine = isTr
+                            ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}`
+                            : (tx.from_account_name || tx.to_account_name || "");
+                          return (
+                            <button
+                              key={tx.id}
+                              type="button"
+                              onClick={() => onEdit && onEdit(tx)}
+                              className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 active:bg-slate-50"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-500">{tx.category || tx.type}</span>
+                                  {tx.subcategory && <span className="text-[11px] text-muted-foreground truncate">· {tx.subcategory}</span>}
+                                </div>
+                                <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.detail || tx.category || tx.type}</div>
+                                {accLine && <div className="text-[11px] text-muted-foreground truncate">{accLine}</div>}
+                              </div>
+                              <div className="text-sm font-extrabold shrink-0" style={{ color: isInc ? BLUE : isTr ? "#334155" : CORAL }}>
+                                {isInc ? "+" : isTr ? "" : "-"}{formatRs(tx.amount)}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
 
                 {hasMore && (
                   <button type="button" disabled={loadingMore} onClick={onLoadMore} className="w-full py-2.5 rounded-xl border border-border bg-card text-xs font-bold">
@@ -385,15 +479,18 @@ jobs:
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
 
-          const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+          const DAYS = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"];
 
           export default function MMCalendarView({ transactions = [], year, month, onEdit }) {
             const [selectedDay, setSelectedDay] = useState(null);
 
             const { cells, byDay } = useMemo(() => {
-              const firstDay = new Date(year, month, 1).getDay();
+              const firstJsDay = new Date(year, month, 1).getDay();
+              const satOffset = (firstJsDay + 1) % 7;
               const daysInMonth = new Date(year, month + 1, 0).getDate();
+              const prevMonthDays = new Date(year, month, 0).getDate();
               const map = {};
+
               transactions.forEach((tx) => {
                 const d = new Date(tx.date);
                 if (isNaN(d.getTime()) || d.getFullYear() !== year || d.getMonth() !== month) return;
@@ -404,9 +501,18 @@ jobs:
                 if (tx.type === "expense") map[day].expense += amt;
                 map[day].items.push(tx);
               });
+
               const arr = [];
-              for (let i = 0; i < firstDay; i++) arr.push(null);
-              for (let d = 1; d <= daysInMonth; d++) arr.push(d);
+              for (let i = satOffset - 1; i >= 0; i--) {
+                arr.push({ day: prevMonthDays - i, inMonth: false });
+              }
+              for (let d = 1; d <= daysInMonth; d++) {
+                arr.push({ day: d, inMonth: true });
+              }
+              let nextD = 1;
+              while (arr.length % 7 !== 0) {
+                arr.push({ day: nextD++, inMonth: false });
+              }
               return { cells: arr, byDay: map };
             }, [transactions, year, month]);
 
@@ -416,24 +522,41 @@ jobs:
               <div className="px-2.5 space-y-3 pb-24">
                 <div className="bg-card border border-border rounded-xl overflow-hidden">
                   <div className="grid grid-cols-7 bg-slate-100 border-b border-border text-[11px] font-bold text-center py-1.5">
-                    {DAYS.map((d) => <div key={d} className={d === "Sun" ? "text-red-500" : d === "Sat" ? "text-blue-600" : ""}>{d}</div>)}
+                    {DAYS.map((d) => (
+                      <div key={d} className={d === "Sun" ? "text-red-500" : d === "Sat" ? "text-blue-600" : ""}>{d}</div>
+                    ))}
                   </div>
                   <div className="grid grid-cols-7">
-                    {cells.map((day, idx) => {
-                      if (!day) return <div key={`e-${idx}`} className="h-14 border-b border-r border-border bg-slate-50/50" />;
-                      const info = byDay[day];
-                      const isSel = selectedDay === day;
+                    {cells.map((c, idx) => {
+                      if (!c.inMonth) {
+                        return (
+                          <div key={`o-${idx}`} className="h-14 p-1 border-b border-r border-border bg-slate-50/60 text-slate-400 text-[11px]">
+                            {c.day}
+                          </div>
+                        );
+                      }
+                      const info = byDay[c.day];
+                      const isSel = selectedDay === c.day;
+                      const label = c.day === 1 ? `${month + 1}.1` : String(c.day);
                       return (
                         <button
-                          key={day}
+                          key={c.day}
                           type="button"
-                          onClick={() => setSelectedDay(day)}
-                          className={`h-14 p-1 border-b border-r border-border flex flex-col justify-between text-left ${isSel ? "bg-amber-50 ring-1 ring-inset ring-amber-400" : "bg-card"}`}
+                          onClick={() => setSelectedDay(c.day)}
+                          className={`h-14 p-1 border-b border-r border-border flex flex-col justify-between text-left ${isSel ? "bg-indigo-950 text-white" : "bg-card"}`}
                         >
-                          <span className="text-[11px] font-bold">{day}</span>
+                          <span className={`text-[11px] font-bold ${isSel ? "text-white" : ""}`}>{label}</span>
                           <div className="leading-tight">
-                            {info?.income > 0 && <div className="text-[9px] font-bold truncate" style={{ color: BLUE }}>+{Math.round(info.income)}</div>}
-                            {info?.expense > 0 && <div className="text-[9px] font-bold truncate" style={{ color: CORAL }}>-{Math.round(info.expense)}</div>}
+                            {info?.income > 0 && (
+                              <div className="text-[9px] font-bold truncate" style={{ color: isSel ? "#93c5fd" : BLUE }}>
+                                {Number(info.income).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                              </div>
+                            )}
+                            {info?.expense > 0 && (
+                              <div className="text-[9px] font-bold truncate" style={{ color: isSel ? "#fca5a5" : CORAL }}>
+                                -{Number(info.expense).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                              </div>
+                            )}
                           </div>
                         </button>
                       );
@@ -462,50 +585,121 @@ jobs:
           EOF
 
           cat > src/components/mm/MMMonthlyView.jsx <<'EOF'
-          import React, { useMemo } from "react";
+          import React, { useMemo, useState } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
 
           const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
           export default function MMMonthlyView({ transactions = [], year, setAnchorDate, onOpenMonth }) {
+            const [showWeeksOfCurrent, setShowWeeksOfCurrent] = useState(true);
+
             const rows = useMemo(() => {
-              const map = {};
-              for (let m = 0; m < 12; m++) {
-                map[m] = { monthIndex: m, label: `${MONTHS[m]} ${year}`, income: 0, expense: 0 };
-              }
+              const byMonth = Array.from({ length: 12 }, (_, m) => ({
+                monthIndex: m,
+                label: MONTHS[m],
+                subLabel: `${String(m + 1).padStart(2, "0")}.01 ~ ${String(m + 1).padStart(2, "0")}.${String(new Date(year, m + 1, 0).getDate()).padStart(2, "0")}`,
+                income: 0,
+                expense: 0
+              }));
+
               transactions.forEach((tx) => {
                 const d = new Date(tx.date);
                 if (isNaN(d.getTime()) || d.getFullYear() !== year) return;
                 const m = d.getMonth();
                 const amt = Number(tx.amount) || 0;
-                if (tx.type === "income") map[m].income += amt;
-                if (tx.type === "expense") map[m].expense += amt;
+                if (tx.type === "income") byMonth[m].income += amt;
+                if (tx.type === "expense") byMonth[m].expense += amt;
               });
-              return Object.values(map).reverse();
-            }, [transactions, year]);
+
+              const now = new Date();
+              const curM = year === now.getFullYear() ? now.getMonth() : 11;
+              const out = [];
+
+              for (let m = 11; m >= 0; m--) {
+                if (m === curM && showWeeksOfCurrent) {
+                  const lastDay = new Date(year, m + 1, 0).getDate();
+                  const weeks = [
+                    { s: 1, e: Math.min(4, lastDay) },
+                    { s: 5, e: Math.min(11, lastDay) },
+                    { s: 12, e: Math.min(18, lastDay) },
+                    { s: 19, e: Math.min(25, lastDay) },
+                    { s: 26, e: lastDay }
+                  ].filter((w) => w.s <= lastDay);
+
+                  out.push({
+                    isHeader: true,
+                    monthIndex: m,
+                    label: MONTHS[m],
+                    subLabel: `${String(m + 1).padStart(2, "0")}.01 ~ ${String(m + 1).padStart(2, "0")}.${String(lastDay).padStart(2, "0")}`,
+                    income: byMonth[m].income,
+                    expense: byMonth[m].expense
+                  });
+
+                  weeks.slice().reverse().forEach((w) => {
+                    let wInc = 0, wExp = 0;
+                    transactions.forEach((tx) => {
+                      const d = new Date(tx.date);
+                      if (!isNaN(d.getTime()) && d.getFullYear() === year && d.getMonth() === m) {
+                        const day = d.getDate();
+                        if (day >= w.s && day <= w.e) {
+                          const amt = Number(tx.amount) || 0;
+                          if (tx.type === "income") wInc += amt;
+                          if (tx.type === "expense") wExp += amt;
+                        }
+                      }
+                    });
+                    out.push({
+                      isWeek: true,
+                      monthIndex: m,
+                      label: `${String(m + 1).padStart(2, "0")}.${String(w.s).padStart(2, "0")} ~ ${String(m + 1).padStart(2, "0")}.${String(w.e).padStart(2, "0")}`,
+                      income: wInc,
+                      expense: wExp
+                    });
+                  });
+                } else {
+                  out.push(byMonth[m]);
+                }
+              }
+              return out;
+            }, [transactions, year, showWeeksOfCurrent]);
 
             return (
-              <div className="px-2.5 space-y-2 pb-24">
-                {rows.map((r) => {
+              <div className="px-2.5 space-y-1.5 pb-24">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowWeeksOfCurrent((v) => !v)}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-border bg-card"
+                  >
+                    {showWeeksOfCurrent ? "Hide Weekly Rows" : "Show Weekly Rows"}
+                  </button>
+                </div>
+
+                {rows.map((r, i) => {
                   const net = r.income - r.expense;
                   return (
                     <button
-                      key={r.monthIndex}
+                      key={`${r.monthIndex}-${i}`}
                       type="button"
                       onClick={() => {
                         if (setAnchorDate) setAnchorDate(new Date(year, r.monthIndex, 1));
                         if (onOpenMonth) onOpenMonth();
                       }}
-                      className="w-full bg-card border border-border rounded-xl p-3 flex items-center justify-between text-left"
+                      className={`w-full border border-border rounded-xl px-3 py-2.5 flex items-center justify-between text-left ${r.isHeader ? "bg-amber-50/70" : "bg-card"}`}
                     >
                       <div>
-                        <div className="text-sm font-extrabold">{r.label}</div>
-                        <div className="text-xs font-semibold" style={{ color: net >= 0 ? BLUE : CORAL }}>Net: {formatRs(net)}</div>
+                        <div className={`text-sm ${r.isHeader ? "font-extrabold" : "font-semibold"}`}>{r.label}</div>
+                        {r.subLabel && <div className="text-[11px] text-muted-foreground">{r.subLabel}</div>}
                       </div>
-                      <div className="text-right text-xs font-bold space-y-0.5">
-                        <div style={{ color: BLUE }}>In: {formatRs(r.income)}</div>
-                        <div style={{ color: CORAL }}>Out: {formatRs(r.expense)}</div>
+                      <div className="text-right text-xs font-bold leading-snug">
+                        <div className="flex items-center justify-end gap-3">
+                          <span style={{ color: BLUE }}>{formatRs(r.income)}</span>
+                          <span style={{ color: CORAL }}>{formatRs(r.expense)}</span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {r.isWeek ? `Total ${formatRs(net)}` : formatRs(net)}
+                        </div>
                       </div>
                     </button>
                   );
@@ -519,48 +713,101 @@ jobs:
           import React from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { exportBackupXlsx } from "@/lib/driveSync";
 
-          export default function MMTotalView({ income = 0, expense = 0, carryOver = 0, carryOverOn = false, onToggleCarryOver, accounts = [], balances = {} }) {
+          export default function MMTotalView({
+            income = 0,
+            expense = 0,
+            carryOver = 0,
+            carryOverOn = false,
+            onToggleCarryOver,
+            accounts = [],
+            balances = {},
+            year,
+            month,
+            onOpenConfig
+          }) {
             const totalAccBalance = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
             const effectiveInc = income + (carryOverOn && carryOver > 0 ? carryOver : 0);
             const effectiveExp = expense + (carryOverOn && carryOver < 0 ? Math.abs(carryOver) : 0);
             const balance = effectiveInc - effectiveExp;
+            const lastDay = new Date(year || new Date().getFullYear(), (month ?? new Date().getMonth()) + 1, 0).getDate();
+            const mNum = String((month ?? new Date().getMonth()) + 1).padStart(2, "0");
+            const yShort = String(year || new Date().getFullYear()).slice(-2);
 
             return (
               <div className="px-2.5 space-y-3 pb-24">
-                <div className="bg-card border border-border rounded-xl p-3 space-y-2 text-xs">
-                  <div className="flex justify-between font-bold">
-                    <span>Carry-over · بقیہ</span>
+                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-extrabold">Budget</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenConfig && onOpenConfig()}
+                    className="px-3 py-1.5 rounded-lg border border-border bg-slate-50 text-xs font-bold text-slate-600"
+                  >
+                    Budget Setting &gt;
+                  </button>
+                </div>
+
+                <div className="bg-card border border-border rounded-xl p-3 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-border pb-2">
+                    <span className="text-sm font-extrabold">Accounts</span>
+                    <span className="text-[11px] text-muted-foreground font-semibold">
+                      {mNum}.1.{yShort} ~ {mNum}.{lastDay}.{yShort}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground font-semibold">Compared Expenses (Last month)</span>
+                    <span className="font-bold">100%</span>
+                  </div>
+
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground font-semibold">Expenses (JAWAD AHMAD, Accounts)</span>
+                    <span className="font-bold">{formatRs(effectiveExp)}</span>
+                  </div>
+
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground font-semibold">Expenses (Card)</span>
+                    <span className="font-bold">{formatRs(0)}</span>
+                  </div>
+
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground font-semibold">Transfer (JAWAD AHMAD, Accounts'n )</span>
+                    <span className="font-bold">{formatRs(0)}</span>
+                  </div>
+
+                  <div className="flex justify-between border-t border-border pt-2">
+                    <span className="text-muted-foreground">Carry-over ({carryOverOn ? "ON" : "OFF"})</span>
                     <button
                       type="button"
                       onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)}
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${carryOverOn ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}
+                      className="font-bold underline"
+                      style={{ color: carryOver >= 0 ? BLUE : CORAL }}
                     >
-                      {carryOverOn ? "ON" : "OFF"}
+                      {formatRs(carryOver)}
                     </button>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Previous Net Carry-over</span>
-                    <span className="font-bold" style={{ color: carryOver >= 0 ? BLUE : CORAL }}>{formatRs(carryOver)}</span>
-                  </div>
-                  <div className="flex justify-between border-t border-border pt-2">
-                    <span className="text-muted-foreground">Period Income</span>
-                    <span className="font-bold" style={{ color: BLUE }}>{formatRs(effectiveInc)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Period Expense</span>
-                    <span className="font-bold" style={{ color: CORAL }}>{formatRs(effectiveExp)}</span>
-                  </div>
+
                   <div className="flex justify-between border-t border-border pt-2 text-sm font-extrabold">
-                    <span>Net Balance</span>
-                    <span style={{ color: balance >= 0 ? BLUE : CORAL }}>{formatRs(balance)}</span>
+                    <span>All Accounts Balance</span>
+                    <span style={{ color: totalAccBalance >= 0 ? BLUE : CORAL }}>{formatRs(totalAccBalance)}</span>
+                  </div>
+
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Period Net</span>
+                    <span className="font-bold" style={{ color: balance >= 0 ? BLUE : CORAL }}>{formatRs(balance)}</span>
                   </div>
                 </div>
 
-                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase text-muted-foreground">All Accounts Balance</span>
-                  <span className="text-base font-extrabold" style={{ color: totalAccBalance >= 0 ? BLUE : CORAL }}>{formatRs(totalAccBalance)}</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => exportBackupXlsx()}
+                  className="w-full py-3 rounded-xl border border-border bg-card text-sm font-bold text-slate-800 shadow-sm"
+                >
+                  Export data to Excel
+                </button>
               </div>
             );
           }
@@ -604,20 +851,364 @@ jobs:
           }
           EOF
 
+          cat > src/components/mm/MMAccountDetail.jsx <<'EOF'
+          import React, { useMemo, useState } from "react";
+          import { ArrowLeft, ChevronLeft, ChevronRight, BarChart2, Pencil } from "lucide-react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+          const WEEKDAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+          export default function MMAccountDetail({ account, accounts = [], transactions = [], onBack, onEditTx }) {
+            const [tab, setTab] = useState("monthly");
+            const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+            const [drillMonth, setDrillMonth] = useState(null);
+
+            const accName = account?.name || "";
+            const startBal = Number(account?.starting_balance) || 0;
+
+            const accTx = useMemo(() => {
+              return transactions.filter((t) => t.from_account_name === accName || t.to_account_name === accName);
+            }, [transactions, accName]);
+
+            const getFlowForTx = (tx) => {
+              const amt = Number(tx.amount) || 0;
+              if (tx.type === "income" && tx.to_account_name === accName) return { dep: amt, wd: 0, delta: amt };
+              if (tx.type === "expense" && tx.from_account_name === accName) return { dep: 0, wd: amt, delta: -amt };
+              if (tx.type === "transfer") {
+                if (tx.to_account_name === accName) return { dep: amt, wd: 0, delta: amt };
+                if (tx.from_account_name === accName) return { dep: 0, wd: amt, delta: -amt };
+              }
+              return { dep: 0, wd: 0, delta: 0 };
+            };
+
+            const totals = useMemo(() => {
+              let dep = 0, wd = 0, delta = 0;
+              accTx.forEach((tx) => {
+                const f = getFlowForTx(tx);
+                dep += f.dep;
+                wd += f.wd;
+                delta += f.delta;
+              });
+              return { dep, wd, net: dep - wd, balance: startBal + delta };
+            }, [accTx, startBal]);
+
+            const monthlyRows = useMemo(() => {
+              let running = startBal;
+              const sortedAsc = [...accTx].sort((a, b) => new Date(a.date) - new Date(b.date));
+              const beforeYear = sortedAsc.filter((t) => new Date(t.date).getFullYear() < selectedYear);
+              beforeYear.forEach((t) => { running += getFlowForTx(t).delta; });
+
+              const rows = [];
+              for (let m = 0; m < 12; m++) {
+                const mTx = sortedAsc.filter((t) => {
+                  const d = new Date(t.date);
+                  return !isNaN(d.getTime()) && d.getFullYear() === selectedYear && d.getMonth() === m;
+                });
+                let mDep = 0, mWd = 0, mDelta = 0;
+                mTx.forEach((t) => {
+                  const f = getFlowForTx(t);
+                  mDep += f.dep;
+                  mWd += f.wd;
+                  mDelta += f.delta;
+                });
+                running += mDelta;
+                const lastD = new Date(selectedYear, m + 1, 0).getDate();
+                rows.push({
+                  m,
+                  label: MONTHS[m],
+                  range: `${String(m + 1).padStart(2, "0")}.01 ~ ${String(m + 1).padStart(2, "0")}.${String(lastD).padStart(2, "0")}`,
+                  dep: mDep,
+                  wd: mWd,
+                  diff: mDep - mWd,
+                  bal: running
+                });
+              }
+              return rows.reverse();
+            }, [accTx, selectedYear, startBal]);
+
+            const annualRows = useMemo(() => {
+              const yearsSet = new Set([new Date().getFullYear()]);
+              accTx.forEach((t) => {
+                const d = new Date(t.date);
+                if (!isNaN(d.getTime())) yearsSet.add(d.getFullYear());
+              });
+              const yrs = Array.from(yearsSet).sort((a, b) => a - b);
+              let running = startBal;
+              return yrs.map((yr) => {
+                let yDep = 0, yWd = 0, yDelta = 0;
+                accTx.forEach((t) => {
+                  const d = new Date(t.date);
+                  if (!isNaN(d.getTime()) && d.getFullYear() === yr) {
+                    const f = getFlowForTx(t);
+                    yDep += f.dep;
+                    yWd += f.wd;
+                    yDelta += f.delta;
+                  }
+                });
+                running += yDelta;
+                return {
+                  yr,
+                  range: `1.1.${String(yr).slice(-2)} ~ 12.31.${String(yr).slice(-2)}`,
+                  dep: yDep,
+                  wd: yWd,
+                  diff: yDep - yWd,
+                  bal: running
+                };
+              }).reverse();
+            }, [accTx, startBal]);
+
+            const dayRows = useMemo(() => {
+              const mTarget = drillMonth ?? new Date().getMonth();
+              const map = {};
+              accTx.forEach((t) => {
+                const d = new Date(t.date);
+                if (!isNaN(d.getTime()) && d.getFullYear() === selectedYear && d.getMonth() === mTarget) {
+                  const day = d.getDate();
+                  if (!map[day]) map[day] = { day, wdLabel: WEEKDAYS[d.getDay()], dep: 0, wd: 0, items: [] };
+                  const f = getFlowForTx(t);
+                  map[day].dep += f.dep;
+                  map[day].wd += f.wd;
+                  map[day].items.push(t);
+                }
+              });
+              return Object.values(map).sort((a, b) => b.day - a.day);
+            }, [accTx, selectedYear, drillMonth]);
+
+            return (
+              <div className="pb-24 bg-background min-h-screen">
+                <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border">
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={onBack} className="p-1"><ArrowLeft size={18} /></button>
+                    <span className="text-base font-extrabold">{accName}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <button type="button" onClick={() => setSelectedYear((y) => y - 1)} className="p-1"><ChevronLeft size={16} /></button>
+                    <span>{selectedYear}</span>
+                    <button type="button" onClick={() => setSelectedYear((y) => y + 1)} className="p-1"><ChevronRight size={16} /></button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 bg-card border-b border-border text-xs font-bold">
+                  {["daily", "monthly", "annually"].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => { setTab(t); if (t !== "daily") setDrillMonth(null); }}
+                      className={`py-2.5 capitalize border-b-2 ${tab === t ? "border-red-500 text-slate-900" : "border-transparent text-muted-foreground"}`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="px-3 py-2 bg-card border-b border-border flex items-center justify-between text-xs">
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">Statement</div>
+                    <div className="font-bold">1.1.{String(selectedYear).slice(-2)} ~ 12.31.{String(selectedYear).slice(-2)}</div>
+                  </div>
+                  <div className="flex items-center gap-3 text-muted-foreground">
+                    <BarChart2 size={18} />
+                    <Pencil size={16} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 bg-card border-b border-border py-2 text-center text-xs">
+                  <div>
+                    <div className="text-muted-foreground text-[11px]">Deposit</div>
+                    <div className="font-bold" style={{ color: BLUE }}>{totals.dep.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground text-[11px]">Withdrawal</div>
+                    <div className="font-bold" style={{ color: CORAL }}>{totals.wd.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground text-[11px]">Total</div>
+                    <div className="font-bold">{totals.net.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground text-[11px]">Balance</div>
+                    <div className="font-bold" style={{ color: BLUE }}>{totals.balance.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                  </div>
+                </div>
+
+                {tab === "monthly" && (
+                  <div className="divide-y divide-border bg-card">
+                    {monthlyRows.map((r) => (
+                      <button
+                        key={r.m}
+                        type="button"
+                        onClick={() => { setDrillMonth(r.m); setTab("daily"); }}
+                        className="w-full px-3 py-2.5 flex items-center justify-between text-left"
+                      >
+                        <div>
+                          <div className="text-sm font-bold">{r.label}</div>
+                          <div className="text-[11px] text-muted-foreground">{r.range}</div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4 text-right text-xs font-bold">
+                          <div>
+                            <div style={{ color: BLUE }}>{formatRs(r.dep)}</div>
+                            <div className="text-[11px] text-muted-foreground">Rs {r.diff.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                          </div>
+                          <div>
+                            <div style={{ color: CORAL }}>{formatRs(r.wd)}</div>
+                            <div className="text-[11px] text-muted-foreground">(Rs {r.bal.toLocaleString("en-US", { maximumFractionDigits: 0 })})</div>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {tab === "annually" && (
+                  <div className="divide-y divide-border bg-card">
+                    {annualRows.map((r) => (
+                      <button
+                        key={r.yr}
+                        type="button"
+                        onClick={() => { setSelectedYear(r.yr); setTab("monthly"); }}
+                        className="w-full px-3 py-2.5 flex items-center justify-between text-left"
+                      >
+                        <div>
+                          <div className="text-sm font-bold">{r.yr}</div>
+                          <div className="text-[11px] text-muted-foreground">{r.range}</div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4 text-right text-xs font-bold">
+                          <div>
+                            <div style={{ color: BLUE }}>{formatRs(r.dep)}</div>
+                            <div className="text-[11px] text-muted-foreground">Rs {r.diff.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                          </div>
+                          <div>
+                            <div style={{ color: CORAL }}>{formatRs(r.wd)}</div>
+                            <div className="text-[11px] text-muted-foreground">(Rs {r.bal.toLocaleString("en-US", { maximumFractionDigits: 0 })})</div>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {tab === "daily" && (
+                  <div className="p-2.5 space-y-2">
+                    <div className="text-xs font-bold text-muted-foreground px-1">
+                      Month: {MONTHS[drillMonth ?? new Date().getMonth()]} {selectedYear}
+                    </div>
+                    {!dayRows.length ? (
+                      <div className="bg-card border border-border rounded-xl p-4 text-center text-xs text-muted-foreground">
+                        No transactions in this month.
+                      </div>
+                    ) : (
+                      dayRows.map((dRow) => (
+                        <div key={dRow.day} className="bg-card border border-border rounded-xl overflow-hidden">
+                          <div className="px-3 py-2 bg-slate-50 border-b border-border flex justify-between text-xs font-bold">
+                            <span>{String(dRow.day).padStart(2, "0")} {dRow.wdLabel}</span>
+                            <div className="flex gap-3">
+                              <span style={{ color: BLUE }}>{formatRs(dRow.dep)}</span>
+                              <span style={{ color: CORAL }}>{formatRs(dRow.wd)}</span>
+                            </div>
+                          </div>
+                          <div className="divide-y divide-border">
+                            {dRow.items.map((tx) => (
+                              <button
+                                key={tx.id}
+                                type="button"
+                                onClick={() => onEditTx && onEditTx(tx)}
+                                className="w-full px-3 py-2 flex justify-between text-xs text-left"
+                              >
+                                <span className="font-semibold truncate">{tx.note || tx.category || tx.type}</span>
+                                <span className="font-bold">{formatRs(tx.amount)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          EOF
+
           cat > src/components/mm/MMAccountsView.jsx <<'EOF'
-          import React, { useState } from "react";
+          import React, { useState, useMemo } from "react";
+          import { BarChart2, MoreVertical } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { base44 } from "@/api/base44Client";
+          import MMAccountDetail from "./MMAccountDetail";
 
-          export default function MMAccountsView({ accounts = [], balances = {}, transactions = [], onReload }) {
+          const GROUP_ORDER = [
+            "JAWAD AHMAD",
+            "AL BURAQ LACE CENTER",
+            "FINANCIAL ACCOUNT'S",
+            "Loan",
+            "Overdrafts",
+            "SAVING'S"
+          ];
+
+          export default function MMAccountsView({ accounts = [], balances = {}, transactions = [], onReload, onEditTx }) {
             const [selectedAcc, setSelectedAcc] = useState(null);
+            const [showTotalStats, setShowTotalStats] = useState(false);
             const [newName, setNewName] = useState("");
             const [newGroup, setNewGroup] = useState("JAWAD AHMAD");
             const [newStart, setNewStart] = useState("0");
             const [adding, setAdding] = useState(false);
+            const [activeBarIdx, setActiveBarIdx] = useState(2);
 
-            const total = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
+            const { assets, liabilities, total, groupedList } = useMemo(() => {
+              let aSum = 0;
+              let lSum = 0;
+              const groups = {};
+
+              accounts.forEach((acc) => {
+                const g = acc.group_name || "JAWAD AHMAD";
+                const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
+                if (g === "Loan" || g === "Overdrafts" || bal < 0) {
+                  lSum += Math.abs(bal);
+                } else {
+                  aSum += bal;
+                }
+                if (!groups[g]) groups[g] = { name: g, sum: 0, items: [] };
+                groups[g].sum += bal;
+                groups[g].items.push({ ...acc, bal });
+              });
+
+              const ordered = [];
+              GROUP_ORDER.forEach((g) => {
+                if (groups[g]) {
+                  ordered.push(groups[g]);
+                  delete groups[g];
+                }
+              });
+              Object.values(groups).forEach((g) => ordered.push(g));
+
+              return {
+                assets: aSum,
+                liabilities: lSum,
+                total: aSum - lSum,
+                groupedList: ordered
+              };
+            }, [accounts, balances]);
+
+            const monthlyChartSeries = useMemo(() => {
+              const months = ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+              const yr = new Date().getFullYear();
+              return months.map((mLabel, idx) => {
+                const mIndex = 6 + idx;
+                let inc = 0, exp = 0;
+                transactions.forEach((tx) => {
+                  const d = new Date(tx.date);
+                  if (!isNaN(d.getTime()) && d.getFullYear() === yr && d.getMonth() === mIndex) {
+                    const amt = Number(tx.amount) || 0;
+                    if (tx.type === "income") inc += amt;
+                    if (tx.type === "expense") exp += amt;
+                  }
+                });
+                return { label: mLabel, inc, exp, bal: total };
+              });
+            }, [transactions, total]);
 
             const createAcc = async (e) => {
               e.preventDefault();
@@ -639,159 +1230,778 @@ jobs:
             };
 
             if (selectedAcc) {
-              const bal = Number(balances[selectedAcc.name] ?? selectedAcc.starting_balance) || 0;
-              const accTx = transactions.filter((t) => t.from_account_name === selectedAcc.name || t.to_account_name === selectedAcc.name);
               return (
-                <div className="px-2.5 space-y-3 pb-24">
-                  <button type="button" onClick={() => setSelectedAcc(null)} className="px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-bold">
-                    &lt;- Back to Accounts
-                  </button>
-                  <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
-                    <div>
-                      <div className="text-base font-extrabold">{selectedAcc.name}</div>
-                      <div className="text-xs text-muted-foreground">{selectedAcc.group_name || "Account"}</div>
+                <MMAccountDetail
+                  account={selectedAcc}
+                  accounts={accounts}
+                  transactions={transactions}
+                  onBack={() => setSelectedAcc(null)}
+                  onEditTx={onEditTx}
+                />
+              );
+            }
+
+            if (showTotalStats) {
+              const activePt = monthlyChartSeries[activeBarIdx] || monthlyChartSeries[0];
+              const maxBar = Math.max(1, ...monthlyChartSeries.map((x) => Math.max(x.inc, x.exp)));
+              return (
+                <div className="pb-24 bg-background min-h-screen">
+                  <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border">
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={() => setShowTotalStats(false)} className="text-sm font-bold">&lt;-</button>
+                      <span className="text-base font-extrabold">Total Stats</span>
                     </div>
-                    <div className="text-base font-extrabold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
+                    <span className="text-xs font-bold text-muted-foreground">Dec 2026</span>
                   </div>
-                  <div className="bg-card border border-border rounded-xl divide-y divide-border">
-                    {!accTx.length ? (
-                      <div className="p-4 text-xs text-muted-foreground text-center">No transactions in this account.</div>
-                    ) : (
-                      accTx.map((tx) => (
-                        <div key={tx.id} className="p-3 flex justify-between text-xs">
-                          <div>
-                            <div className="font-bold">{tx.note || tx.category || tx.type}</div>
-                            <div className="text-muted-foreground">{String(tx.date || "").slice(0, 10)}</div>
-                          </div>
-                          <div className="font-extrabold" style={{ color: tx.type === "income" ? BLUE : CORAL }}>{formatRs(tx.amount)}</div>
+
+                  <div className="p-3 bg-card border-b border-border">
+                    <div className="text-xs text-muted-foreground">Balance</div>
+                    <div className="text-xl font-extrabold">{total.toLocaleString("en-US", { maximumFractionDigits: 0 })}</div>
+                  </div>
+
+                  <div className="p-3 bg-card border-b border-border space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-muted-foreground">Balance Trend</span>
+                      <span className="px-2.5 py-1 rounded-lg bg-red-500 text-white text-xs font-bold">
+                        {formatRs(activePt.bal)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1 pt-2 text-center text-[11px]">
+                      {monthlyChartSeries.map((pt, i) => (
+                        <button
+                          key={pt.label}
+                          type="button"
+                          onClick={() => setActiveBarIdx(i)}
+                          className={`p-1.5 rounded-lg border ${activeBarIdx === i ? "border-red-500 bg-red-50" : "border-border"}`}
+                        >
+                          <div className="font-bold">{pt.label}</div>
+                          <div className="text-[10px] truncate">{Math.round(pt.bal / 1000)}k</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-card space-y-3">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span>Income vs Expenses</span>
+                      <div className="flex gap-3">
+                        <span style={{ color: BLUE }}>Income {formatRs(activePt.inc)}</span>
+                        <span style={{ color: CORAL }}>Expenses {formatRs(activePt.exp)}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-6 gap-2 items-end h-36 pt-4 border-b border-border pb-2">
+                      {monthlyChartSeries.map((pt, i) => {
+                        const hInc = Math.max(4, Math.round((pt.inc / maxBar) * 100));
+                        const hExp = Math.max(4, Math.round((pt.exp / maxBar) * 100));
+                        return (
+                          <button
+                            key={pt.label}
+                            type="button"
+                            onClick={() => setActiveBarIdx(i)}
+                            className="flex flex-col items-center h-full justify-end"
+                          >
+                            <div className="flex items-end gap-0.5 h-24">
+                              <div className="w-2.5 rounded-t" style={{ height: `${hInc}%`, background: BLUE }} />
+                              <div className="w-2.5 rounded-t" style={{ height: `${hExp}%`, background: CORAL }} />
+                            </div>
+                            <span className="text-[10px] font-bold mt-1">{pt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-6 gap-1 text-center text-[10px] font-bold">
+                      {monthlyChartSeries.map((pt) => (
+                        <div key={pt.label}>
+                          <div style={{ color: BLUE }}>{Math.round(pt.inc).toLocaleString("en-US")}</div>
+                          <div style={{ color: CORAL }}>{Math.round(pt.exp).toLocaleString("en-US")}</div>
                         </div>
-                      ))
-                    )}
+                      ))}
+                    </div>
                   </div>
                 </div>
               );
             }
 
             return (
-              <div className="px-2.5 space-y-3 pb-24">
-                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase text-muted-foreground">Total Assets</span>
-                  <span className="text-base font-extrabold" style={{ color: total >= 0 ? BLUE : CORAL }}>{formatRs(total)}</span>
+              <div className="pb-24 bg-background min-h-screen">
+                <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border">
+                  <span className="text-base font-extrabold">Accounts</span>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => setShowTotalStats(true)} className="p-1" title="Total Stats">
+                      <BarChart2 size={18} />
+                    </button>
+                    <MoreVertical size={18} className="text-muted-foreground" />
+                  </div>
                 </div>
 
-                <form onSubmit={createAcc} className="bg-card border border-border rounded-xl p-3 space-y-2">
-                  <div className="text-xs font-extrabold">Add Account</div>
-                  <div className="flex gap-2">
-                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Account name" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
-                    <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs">
-                      <option value="JAWAD AHMAD">JAWAD AHMAD</option>
-                      <option value="AL BURAQ LACE CENTER">AL BURAQ LACE CENTER</option>
-                      <option value="FINANCIAL ACCOUNT'S">FINANCIAL ACCOUNT'S</option>
-                      <option value="Loan">Loan</option>
-                      <option value="Overdrafts">Overdrafts</option>
-                      <option value="SAVING'S">SAVING'S</option>
-                    </select>
+                <div className="grid grid-cols-3 bg-card border-b border-border py-2.5 text-center">
+                  <div>
+                    <div className="text-xs text-muted-foreground font-semibold">Assets</div>
+                    <div className="text-sm font-extrabold" style={{ color: BLUE }}>
+                      {assets.toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <input type="number" step="any" value={newStart} onChange={(e) => setNewStart(e.target.value)} placeholder="Starting balance" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
-                    <button type="submit" disabled={adding} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">
-                      {adding ? "..." : "Add"}
+                  <div>
+                    <div className="text-xs text-muted-foreground font-semibold">Liabilities</div>
+                    <div className="text-sm font-extrabold" style={{ color: CORAL }}>
+                      {liabilities.toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground font-semibold">Total</div>
+                    <div className="text-sm font-extrabold">
+                      {total.toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-2.5 pt-3 space-y-3">
+                  <form onSubmit={createAcc} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-extrabold">Add Account</div>
+                    <div className="flex gap-2">
+                      <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Account name" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                      <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs">
+                        {GROUP_ORDER.map((g) => <option key={g} value={g}>{g}</option>)}
+                      </select>
+                    </div>
+                    <div className="flex gap-2">
+                      <input type="number" step="any" value={newStart} onChange={(e) => setNewStart(e.target.value)} placeholder="Starting balance" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                      <button type="submit" disabled={adding} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                        {adding ? "..." : "Add"}
+                      </button>
+                    </div>
+                  </form>
+
+                  {groupedList.length === 0 ? (
+                    <div className="bg-card border border-border rounded-xl p-4 text-center text-sm text-muted-foreground">
+                      Koi account nahi mila. Backup file import karo ya upar se add karo.
+                    </div>
+                  ) : (
+                    groupedList.map((grp) => (
+                      <div key={grp.name} className="bg-card border border-border rounded-xl overflow-hidden">
+                        <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs font-extrabold text-slate-600">
+                          <span>{grp.name}</span>
+                          <span style={{ color: grp.sum >= 0 ? BLUE : CORAL }}>{formatRs(grp.sum)}</span>
+                        </div>
+                        <div className="divide-y divide-border">
+                          {grp.items.map((acc) => (
+                            <button
+                              key={acc.id || acc.name}
+                              type="button"
+                              onClick={() => setSelectedAcc(acc)}
+                              className="w-full text-left px-3 py-2.5 flex items-center justify-between active:bg-slate-50"
+                            >
+                              <span className="text-sm font-semibold">{acc.name}</span>
+                              <span className="text-sm font-extrabold" style={{ color: acc.bal >= 0 ? BLUE : CORAL }}>
+                                {formatRs(acc.bal)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMCategoryDetail.jsx <<'EOF'
+          import React, { useMemo, useState } from "react";
+          import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { getSubcategoryEnabled } from "@/lib/mmSettings";
+
+          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+          export default function MMCategoryDetail({ category, type = "expense", transactions = [], year, month, onBack, onEditTx }) {
+            const [selectedSub, setSelectedSub] = useState("ALL");
+            const [curYear, setCurYear] = useState(year || new Date().getFullYear());
+            const [curMonth, setCurMonth] = useState(month ?? new Date().getMonth());
+            const subEnabled = getSubcategoryEnabled();
+            const isInc = type === "income";
+            const accent = isInc ? BLUE : CORAL;
+
+            const monthTx = useMemo(() => {
+              return transactions.filter((tx) => {
+                const d = new Date(tx.date);
+                return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth && tx.category === category;
+              });
+            }, [transactions, curYear, curMonth, category]);
+
+            const totalBal = useMemo(
+              () => monthTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
+              [monthTx]
+            );
+
+            const subBreakdown = useMemo(() => {
+              if (!subEnabled) return [];
+              const map = {};
+              monthTx.forEach((t) => {
+                const sub = t.subcategory || "General";
+                map[sub] = (map[sub] || 0) + (Number(t.amount) || 0);
+              });
+              return Object.entries(map)
+                .map(([name, amt]) => ({
+                  name,
+                  amt,
+                  pct: totalBal > 0 ? Math.round((amt / totalBal) * 100) : 0
+                }))
+                .sort((a, b) => b.amt - a.amt);
+            }, [monthTx, totalBal, subEnabled]);
+
+            const visibleTx = useMemo(() => {
+              if (selectedSub === "ALL" || !subEnabled) return monthTx;
+              return monthTx.filter((t) => (t.subcategory || "General") === selectedSub);
+            }, [monthTx, selectedSub, subEnabled]);
+
+            const trendSeries = useMemo(() => {
+              return Array.from({ length: 12 }, (_, m) => {
+                const sum = transactions
+                  .filter((t) => {
+                    const d = new Date(t.date);
+                    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === m && t.category === category;
+                  })
+                  .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+                return { label: MONTHS[m], sum };
+              });
+            }, [transactions, curYear, category]);
+
+            const maxTrend = Math.max(1, ...trendSeries.map((x) => x.sum));
+
+            return (
+              <div className="pb-24 bg-background min-h-screen">
+                <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border">
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={onBack} className="p-1"><ArrowLeft size={18} /></button>
+                    <span className="text-base font-extrabold">{category}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (curMonth === 0) { setCurMonth(11); setCurYear((y) => y - 1); }
+                        else setCurMonth((m) => m - 1);
+                      }}
+                      className="p-1"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <span>{MONTHS[curMonth]} {curYear}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (curMonth === 11) { setCurMonth(0); setCurYear((y) => y + 1); }
+                        else setCurMonth((m) => m + 1);
+                      }}
+                      className="p-1"
+                    >
+                      <ChevronRight size={16} />
                     </button>
                   </div>
-                </form>
+                </div>
 
-                {accounts.length === 0 ? (
-                  <div className="bg-card border border-border rounded-xl p-4 text-center text-sm text-muted-foreground">
-                    Koi account nahi mila. Backup file import karo ya upar se add karo.
-                  </div>
-                ) : (
-                  accounts.map((acc) => {
-                    const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
-                    return (
-                      <button
-                        key={acc.id || acc.name}
-                        type="button"
-                        onClick={() => setSelectedAcc(acc)}
-                        className="w-full text-left bg-card border border-border rounded-xl p-3 flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="text-sm font-bold">{acc.name}</div>
-                          <div className="text-xs text-muted-foreground">{acc.group_name || "JAWAD AHMAD"}</div>
+                <div className="p-3 bg-card border-b border-border">
+                  <div className="text-xs text-muted-foreground">Total Balance</div>
+                  <div className="text-xl font-extrabold">{formatRs(totalBal)}</div>
+                </div>
+
+                <div className="bg-card border-b border-border divide-y divide-border">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSub("ALL")}
+                    className={`w-full px-3 py-2.5 flex items-center justify-between text-xs font-bold ${selectedSub === "ALL" ? "bg-red-50/60" : ""}`}
+                  >
+                    <span>All</span>
+                    <div className="flex items-center gap-4">
+                      <span>100%</span>
+                      <span style={{ color: accent }}>{formatRs(totalBal)}</span>
+                    </div>
+                  </button>
+
+                  {subBreakdown.map((s) => (
+                    <button
+                      key={s.name}
+                      type="button"
+                      onClick={() => setSelectedSub(s.name)}
+                      className={`w-full px-3 py-2.5 flex items-center justify-between text-xs font-bold ${selectedSub === s.name ? "bg-red-50/60" : ""}`}
+                    >
+                      <span>{s.name}</span>
+                      <div className="flex items-center gap-4">
+                        <span>{s.pct}%</span>
+                        <span style={{ color: accent }}>{formatRs(s.amt)}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="p-3 bg-card border-b border-border space-y-2">
+                  <div className="text-xs font-bold text-muted-foreground">Monthly Trend ({curYear})</div>
+                  <div className="grid grid-cols-12 gap-1 items-end h-24 pt-2">
+                    {trendSeries.map((pt) => {
+                      const pct = Math.max(5, Math.round((pt.sum / maxTrend) * 100));
+                      return (
+                        <div key={pt.label} className="flex flex-col items-center h-full justify-end">
+                          <div className="w-2 rounded-t" style={{ height: `${pct}%`, background: accent }} />
+                          <span className="text-[9px] text-muted-foreground mt-1">{pt.label}</span>
                         </div>
-                        <div className="text-sm font-extrabold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
-                      </button>
-                    );
-                  })
-                )}
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-2.5 space-y-1.5">
+                  <div className="text-xs font-bold text-muted-foreground px-1">Transactions ({visibleTx.length})</div>
+                  {visibleTx.map((tx) => (
+                    <button
+                      key={tx.id}
+                      type="button"
+                      onClick={() => onEditTx && onEditTx(tx)}
+                      className="w-full bg-card border border-border rounded-xl p-2.5 flex justify-between text-xs text-left"
+                    >
+                      <div>
+                        <div className="font-bold">{tx.note || tx.subcategory || tx.category}</div>
+                        <div className="text-[11px] text-muted-foreground">{String(tx.date || "").slice(0, 10)}</div>
+                      </div>
+                      <span className="font-extrabold" style={{ color: accent }}>{formatRs(tx.amount)}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             );
           }
           EOF
 
           cat > src/components/mm/MMStatsView.jsx <<'EOF'
-          import React from "react";
+          import React, { useState } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
+          import MMCategoryDetail from "./MMCategoryDetail";
 
-          export default function MMStatsView({ incomeData = [], expenseData = [], incomeTotal = 0, expenseTotal = 0 }) {
+          const COLORS = ["#EF4444", "#F59E0B", "#EAB308", "#10B981", "#84CC16", "#3B82F6", "#8B5CF6", "#EC4899"];
+
+          export default function MMStatsView({
+            incomeData = [],
+            expenseData = [],
+            incomeTotal = 0,
+            expenseTotal = 0,
+            transactions = [],
+            year,
+            month,
+            onEditTx
+          }) {
+            const [mode, setMode] = useState("expense");
+            const [drillCat, setDrillCat] = useState(null);
+
+            if (drillCat) {
+              return (
+                <MMCategoryDetail
+                  category={drillCat}
+                  type={mode}
+                  transactions={transactions}
+                  year={year}
+                  month={month}
+                  onBack={() => setDrillCat(null)}
+                  onEditTx={onEditTx}
+                />
+              );
+            }
+
+            const list = mode === "income" ? incomeData : expenseData;
+            const total = mode === "income" ? incomeTotal : expenseTotal;
+            const accent = mode === "income" ? BLUE : CORAL;
+
+            let runningDeg = 0;
+            const segments = list.map((item, idx) => {
+              const frac = total > 0 ? item.amount / total : 0;
+              const deg = frac * 360;
+              const start = runningDeg;
+              runningDeg += deg;
+              const color = COLORS[idx % COLORS.length];
+              return { ...item, pct: Math.round(frac * 100), start, end: runningDeg, color };
+            });
+
+            const gradientStr = segments.length
+              ? `conic-gradient(${segments.map((s) => `${s.color} ${s.start.toFixed(1)}deg ${s.end.toFixed(1)}deg`).join(", ")})`
+              : "#e2e8f0";
+
             return (
               <div className="px-2.5 space-y-3 pb-24">
-                <div className="bg-card border border-border rounded-xl p-3">
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-extrabold uppercase text-muted-foreground">Expenses Breakdown</span>
-                    <span className="text-sm font-extrabold" style={{ color: CORAL }}>{formatRs(expenseTotal)}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {expenseData.length ? expenseData.map((item) => {
-                      const pct = expenseTotal > 0 ? Math.round((item.amount / expenseTotal) * 100) : 0;
-                      return (
-                        <div key={item.category} className="space-y-1 border-t border-border pt-2 text-xs">
-                          <div className="flex justify-between font-bold">
-                            <span>{item.category} ({pct}%)</span>
-                            <span style={{ color: CORAL }}>{formatRs(item.amount)}</span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                            <div className="h-full" style={{ width: `${Math.min(100, pct)}%`, background: CORAL }} />
-                          </div>
-                        </div>
-                      );
-                    }) : <div className="text-xs text-muted-foreground">No expense data</div>}
+                <div className="grid grid-cols-2 bg-card border border-border rounded-xl overflow-hidden text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setMode("income")}
+                    className={`py-2.5 border-b-2 ${mode === "income" ? "border-blue-600 text-blue-600" : "border-transparent text-muted-foreground"}`}
+                  >
+                    Income {formatRs(incomeTotal)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("expense")}
+                    className={`py-2.5 border-b-2 ${mode === "expense" ? "border-red-500 text-slate-900" : "border-transparent text-muted-foreground"}`}
+                  >
+                    Expenses {formatRs(expenseTotal)}
+                  </button>
+                </div>
+
+                <div className="bg-card border border-border rounded-xl p-4 flex flex-col items-center gap-3">
+                  <div
+                    className="w-40 h-40 rounded-full shadow-inner"
+                    style={{ background: gradientStr }}
+                  />
+                  <div className="flex flex-wrap justify-center gap-2 text-[11px] font-bold">
+                    {segments.slice(0, 6).map((s) => (
+                      <button
+                        key={s.category}
+                        type="button"
+                        onClick={() => setDrillCat(s.category)}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-50 border border-border"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: s.color }} />
+                        <span>{s.category} ({s.pct}%)</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="bg-card border border-border rounded-xl p-3">
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-extrabold uppercase text-muted-foreground">Income Breakdown</span>
-                    <span className="text-sm font-extrabold" style={{ color: BLUE }}>{formatRs(incomeTotal)}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {incomeData.length ? incomeData.map((item) => {
-                      const pct = incomeTotal > 0 ? Math.round((item.amount / incomeTotal) * 100) : 0;
-                      return (
-                        <div key={item.category} className="space-y-1 border-t border-border pt-2 text-xs">
-                          <div className="flex justify-between font-bold">
-                            <span>{item.category} ({pct}%)</span>
-                            <span style={{ color: BLUE }}>{formatRs(item.amount)}</span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                            <div className="h-full" style={{ width: `${Math.min(100, pct)}%`, background: BLUE }} />
-                          </div>
-                        </div>
-                      );
-                    }) : <div className="text-xs text-muted-foreground">No income data</div>}
-                  </div>
+                <div className="bg-card border border-border rounded-xl divide-y divide-border">
+                  {segments.length ? segments.map((item) => (
+                    <button
+                      key={item.category}
+                      type="button"
+                      onClick={() => setDrillCat(item.category)}
+                      className="w-full px-3 py-2.5 flex items-center justify-between text-xs text-left active:bg-slate-50"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="px-2 py-0.5 rounded text-white font-extrabold text-[11px]"
+                          style={{ background: item.color }}
+                        >
+                          {item.pct}%
+                        </span>
+                        <span className="font-bold text-sm">{item.category}</span>
+                      </div>
+                      <span className="font-extrabold text-sm" style={{ color: accent }}>
+                        {formatRs(item.amount)}
+                      </span>
+                    </button>
+                  )) : (
+                    <div className="p-4 text-xs text-muted-foreground text-center">No data</div>
+                  )}
                 </div>
               </div>
             );
           }
           EOF
 
-          cat > src/components/mm/MMMoreView.jsx <<'EOF'
-          import React from "react";
+          cat > src/components/mm/MMFilterSheet.jsx <<'EOF'
+          import React, { useState, useMemo } from "react";
+          import { X } from "lucide-react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { getEffectiveExpenseCategories, getEffectiveIncomeCategories } from "@/lib/mmSettings";
 
-          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver }) {
+          export default function MMFilterSheet({ open, onOpenChange, transactions = [], accounts = [], activeFilter, onApplyFilter }) {
+            const [tab, setTab] = useState("account");
+            const [selCats, setSelCats] = useState(activeFilter?.categories || []);
+            const [selAccs, setSelAccs] = useState(activeFilter?.accounts || []);
+            const [expandedCat, setExpandedCat] = useState("R50%POSSIBLE");
+
+            const expCats = useMemo(() => getEffectiveExpenseCategories(), []);
+            const incCats = useMemo(() => getEffectiveIncomeCategories(), []);
+
+            if (!open) return null;
+
+            const toggleCat = (name) => {
+              setSelCats((prev) => prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]);
+            };
+            const toggleAcc = (name) => {
+              setSelAccs((prev) => prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]);
+            };
+
+            const matched = transactions.filter((tx) => {
+              const catOk = selCats.length === 0 || selCats.includes(tx.category);
+              const accOk = selAccs.length === 0 || selAccs.includes(tx.from_account_name) || selAccs.includes(tx.to_account_name);
+              return catOk && accOk;
+            });
+
+            const incSum = matched.filter((t) => t.type === "income").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+            const expSum = matched.filter((t) => t.type === "expense").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+            const netSum = incSum - expSum;
+
+            const accGroups = {};
+            accounts.forEach((a) => {
+              const g = a.group_name || "JAWAD AHMAD";
+              if (!accGroups[g]) accGroups[g] = [];
+              accGroups[g].push(a.name);
+            });
+
+            return (
+              <div className="fixed inset-0 z-50 bg-black/50 flex flex-col bg-background">
+                <div className="bg-indigo-950 text-white px-3 py-2.5 flex items-center justify-between">
+                  <span className="text-sm font-bold">Dec 2026</span>
+                  <button type="button" onClick={() => onOpenChange(false)} className="p-1"><X size={18} /></button>
+                </div>
+                <div className="bg-indigo-950/90 text-white px-3 py-1.5 text-xs">
+                  Select items that you want to filter.
+                </div>
+
+                <div className="grid grid-cols-3 bg-card border-b border-border p-3 text-center">
+                  <div>
+                    <div className="text-xs font-bold" style={{ color: BLUE }}>Income</div>
+                    <div className="w-14 h-14 mx-auto my-1 rounded-full border-4 flex items-center justify-center text-xs font-extrabold" style={{ borderColor: BLUE }}>
+                      {incSum > 0 ? "100%" : "0%"}
+                    </div>
+                    <div className="text-xs font-bold">{formatRs(incSum)}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold" style={{ color: CORAL }}>Expenses</div>
+                    <div className="w-14 h-14 mx-auto my-1 rounded-full border-4 flex items-center justify-center text-xs font-extrabold" style={{ borderColor: CORAL }}>
+                      {expSum > 0 ? "100%" : "0%"}
+                    </div>
+                    <div className="text-xs font-bold">{formatRs(expSum)}</div>
+                  </div>
+                  <div className="flex flex-col justify-center">
+                    <div className="text-xs font-bold text-muted-foreground">Total</div>
+                    <div className="text-sm font-extrabold mt-2">{formatRs(netSum)}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 bg-card border-b border-border text-xs font-bold">
+                  {["income", "expenses", "account"].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTab(t)}
+                      className={`py-2.5 uppercase border-b-2 ${tab === t ? "border-red-500 text-slate-900" : "border-transparent text-muted-foreground"}`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 overflow-y-auto bg-card divide-y divide-border p-2 space-y-1">
+                  {tab === "account" && (
+                    <>
+                      <div className="flex items-center justify-between px-2 py-2 text-xs font-bold">
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selAccs.length === 0}
+                            onChange={() => setSelAccs([])}
+                          />
+                          <span>All</span>
+                        </label>
+                        <div className="flex gap-4 text-[11px]">
+                          <span style={{ color: BLUE }}>Income / Transfer-In</span>
+                          <span style={{ color: CORAL }}>Expenses / Transfer-Out</span>
+                        </div>
+                      </div>
+
+                      {Object.entries(accGroups).map(([gName, names]) => (
+                        <div key={gName} className="pt-2">
+                          <div className="px-2 py-1 text-[11px] font-extrabold text-muted-foreground uppercase">{gName}</div>
+                          {names.map((n) => (
+                            <label key={n} className="flex items-center justify-between px-3 py-2 text-xs">
+                              <span className="flex items-center gap-2 font-semibold">
+                                <input type="checkbox" checked={selAccs.includes(n)} onChange={() => toggleAcc(n)} />
+                                <span>{n}</span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      ))}
+                    </>
+                  )}
+
+                  {tab === "expenses" && (
+                    <>
+                      <div className="flex items-center justify-between px-2 py-2 text-xs font-bold">
+                        <label className="flex items-center gap-2">
+                          <input type="checkbox" checked={selCats.length === 0} onChange={() => setSelCats([])} />
+                          <span>All</span>
+                        </label>
+                        <span className="text-muted-foreground">This month</span>
+                      </div>
+                      {expCats.map((c) => {
+                        const isOpen = expandedCat === c.category;
+                        return (
+                          <div key={c.category} className="border-b border-border pb-1">
+                            <div className="flex items-center justify-between px-2 py-2 text-xs font-bold">
+                              <label className="flex items-center gap-2">
+                                <input type="checkbox" checked={selCats.includes(c.category)} onChange={() => toggleCat(c.category)} />
+                                <span>{c.category}</span>
+                              </label>
+                              {c.subcategories?.length > 0 && (
+                                <button type="button" onClick={() => setExpandedCat(isOpen ? null : c.category)} className="px-2 text-muted-foreground">
+                                  {isOpen ? "^" : "v"}
+                                </button>
+                              )}
+                            </div>
+                            {isOpen && c.subcategories?.length > 0 && (
+                              <div className="pl-8 pr-3 pb-2 space-y-1.5 text-xs text-muted-foreground">
+                                {c.subcategories.map((sub) => (
+                                  <div key={sub} className="py-0.5">{sub}</div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {tab === "income" && incCats.map((c) => (
+                    <label key={c.category} className="flex items-center gap-2 px-2 py-2 text-xs font-bold">
+                      <input type="checkbox" checked={selCats.includes(c.category)} onChange={() => toggleCat(c.category)} />
+                      <span>{c.category}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="p-3 bg-card border-t border-border flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setSelCats([]); setSelAccs([]); onApplyFilter && onApplyFilter(null); onOpenChange(false); }}
+                    className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onApplyFilter && onApplyFilter({ categories: selCats, accounts: selAccs });
+                      onOpenChange(false);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+                  >
+                    Apply Filter ({matched.length})
+                  </button>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMConfigPage.jsx <<'EOF'
+          import React, { useState } from "react";
+          import { ArrowLeft, X, Check } from "lucide-react";
+          import { getCarryOver, setCarryOver, getSubcategoryEnabled, setSubcategoryEnabled } from "@/lib/mmSettings";
+
+          export default function MMConfigPage({ open, onOpenChange, onSettingsChanged }) {
+            const [carryOn, setCarryOn] = useState(getCarryOver());
+            const [subOn, setSubOn] = useState(getSubcategoryEnabled());
+            const [activeDialog, setActiveDialog] = useState(null);
+
+            if (!open) return null;
+
+            const applyCarry = (val) => {
+              setCarryOver(val);
+              setCarryOn(val);
+              setActiveDialog(null);
+              if (onSettingsChanged) onSettingsChanged();
+            };
+
+            const applySub = (val) => {
+              setSubcategoryEnabled(val);
+              setSubOn(val);
+              setActiveDialog(null);
+              if (onSettingsChanged) onSettingsChanged();
+            };
+
+            return (
+              <div className="fixed inset-0 z-50 bg-background overflow-y-auto pb-20">
+                <div className="flex items-center gap-2 px-3 py-2.5 bg-card border-b border-border sticky top-0 z-10">
+                  <button type="button" onClick={() => onOpenChange(false)} className="p-1"><ArrowLeft size={18} /></button>
+                  <strong className="text-base">Configuration</strong>
+                </div>
+
+                <div className="divide-y divide-border bg-card text-sm">
+                  <div className="px-3 py-2 text-xs font-bold text-muted-foreground bg-slate-50">Category/Repeat</div>
+                  <button type="button" onClick={() => setActiveDialog("sub")} className="w-full px-3 py-3 flex justify-between items-center text-left">
+                    <span>Subcategory</span>
+                    <span className="font-bold text-red-600">{subOn ? "ON" : "OFF"}</span>
+                  </button>
+
+                  <div className="px-3 py-2 text-xs font-bold text-muted-foreground bg-slate-50">Configuration</div>
+                  <div className="px-3 py-3 flex justify-between items-center">
+                    <span>Main Currency Setting</span>
+                    <span className="font-bold text-red-600">PKR (Rs)</span>
+                  </div>
+                  <button type="button" onClick={() => setActiveDialog("carry")} className="w-full px-3 py-3 flex justify-between items-center text-left">
+                    <span>Carry-over Setting</span>
+                    <span className="font-bold text-red-600">{carryOn ? "ON" : "OFF"}</span>
+                  </button>
+                </div>
+
+                {activeDialog === "carry" && (
+                  <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <div className="bg-card rounded-2xl p-4 w-full max-w-sm space-y-3 border border-border">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-base">Carry-over Setting</strong>
+                        <button type="button" onClick={() => setActiveDialog(null)}><X size={18} /></button>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Carry-over allows your previous month's outstanding balance to be reflected on Total for this month. If the outstanding balance is negative, it is considered as an expense while surplus is considered as an asset. Accounts' carry-over (except debit card) to the next month is set by default.
+                      </p>
+                      <div className="divide-y divide-border border-t border-border text-sm font-bold">
+                        <button type="button" onClick={() => applyCarry(false)} className="w-full py-2.5 flex justify-between items-center text-left">
+                          <span>OFF</span>
+                          {!carryOn && <Check size={16} className="text-red-600" />}
+                        </button>
+                        <button type="button" onClick={() => applyCarry(true)} className="w-full py-2.5 flex justify-between items-center text-left text-red-600">
+                          <span>ON</span>
+                          {carryOn && <Check size={16} className="text-red-600" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeDialog === "sub" && (
+                  <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <div className="bg-card rounded-2xl p-4 w-full max-w-sm space-y-3 border border-border">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-base">Subcategory Setting</strong>
+                        <button type="button" onClick={() => setActiveDialog(null)}><X size={18} /></button>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Subcategory function is disabled in Money Manager by default. Tap 'ON' to enable subcategory. You can switch the subcategory to Main Category and vice versa.
+                      </p>
+                      <div className="divide-y divide-border border-t border-border text-sm font-bold">
+                        <button type="button" onClick={() => applySub(false)} className="w-full py-2.5 flex justify-between items-center text-left">
+                          <span>OFF</span>
+                          {!subOn && <Check size={16} className="text-red-600" />}
+                        </button>
+                        <button type="button" onClick={() => applySub(true)} className="w-full py-2.5 flex justify-between items-center text-left text-red-600">
+                          <span>ON</span>
+                          {subOn && <Check size={16} className="text-red-600" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMMoreView.jsx <<'EOF'
+          import React, { useState } from "react";
+          import MMConfigPage from "./MMConfigPage";
+
+          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver, onSettingsChanged }) {
+            const [configOpen, setConfigOpen] = useState(false);
+
             return (
               <div className="px-2.5 space-y-2 pb-24">
+                <button type="button" onClick={() => setConfigOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold">
+                  Configuration (Carry-over & Subcategory)
+                </button>
                 <button type="button" onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)} className="w-full flex items-center justify-between bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   <span>Carry-over · بقیہ</span>
                   <span className="text-xs font-extrabold">{carryOverOn ? "ON" : "OFF"}</span>
@@ -802,6 +2012,12 @@ jobs:
                 <button type="button" onClick={() => onAction && onAction("accounts")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   Accounts & Balances
                 </button>
+
+                <MMConfigPage
+                  open={configOpen}
+                  onOpenChange={setConfigOpen}
+                  onSettingsChanged={onSettingsChanged}
+                />
               </div>
             );
           }
@@ -987,11 +2203,11 @@ jobs:
             "MMRecurringSheet.jsx", "MMRecurringManager.jsx", "MMExportSheet.jsx",
             "MMCategoryDrilldown.jsx", "MMDailyLedger.jsx", "MMCalendarView.jsx",
             "MMMonthlyView.jsx", "MMTotalView.jsx", "MMNoteView.jsx", "MMStatsView.jsx",
-            "MMAccountsView.jsx", "MMMoreView.jsx", "MMBottomNav.jsx", "MMTopTabs.jsx",
-            "MMConfigPage.jsx", "MMAccountManager.jsx", "MMAccountsMenu.jsx",
-            "MMBackupSheet.jsx", "MMTotalStatsView.jsx", "BookmarksSheet.jsx",
+            "MMAccountsView.jsx", "MMAccountDetail.jsx", "MMCategoryDetail.jsx", "MMMoreView.jsx",
+            "MMBottomNav.jsx", "MMTopTabs.jsx", "MMConfigPage.jsx", "MMAccountManager.jsx",
+            "MMAccountsMenu.jsx", "MMBackupSheet.jsx", "MMTotalStatsView.jsx", "BookmarksSheet.jsx",
             "MMLockScreen.jsx", "AmountCalculator.jsx", "MMTour.jsx", "MMFilterSheet.jsx",
-            "MMFilterScreen.jsx", "MMCategoryDetail.jsx", "MMHamadLedger.jsx", "MMAccountDetail.jsx"
+            "MMFilterScreen.jsx", "MMHamadLedger.jsx"
           ];
           for (const f of mmFiles) {
             const full = path.join("src/components/mm", f);
@@ -1336,7 +2552,7 @@ jobs:
           cat > src/pages/MoneyManager.jsx <<'EOF'
           import { useState, useEffect, useCallback, useMemo } from "react";
           import { base44 } from "@/api/base44Client";
-          import { Plus, Search, SlidersHorizontal, X } from "lucide-react";
+          import { Plus, Search, X } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { computeRange } from "@/lib/mmDateRange";
@@ -1352,6 +2568,8 @@ jobs:
           import MMMoreView from "@/components/mm/MMMoreView";
           import MMBottomNav from "@/components/mm/MMBottomNav";
           import MMTopTabs from "@/components/mm/MMTopTabs";
+          import MMFilterSheet from "@/components/mm/MMFilterSheet";
+          import MMConfigPage from "@/components/mm/MMConfigPage";
           import { getMonthStartDay, getCarryOver, setCarryOver, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
 
           export default function MoneyManager() {
@@ -1370,6 +2588,8 @@ jobs:
             const [editTx, setEditTx] = useState(null);
             const [search, setSearch] = useState("");
             const [showSearch, setShowSearch] = useState(false);
+            const [filterOpen, setFilterOpen] = useState(false);
+            const [configOpen, setConfigOpen] = useState(false);
             const [filter, setFilter] = useState(null);
             const [carryOver, setCarryOverVal] = useState(0);
             const [carryOverOn, setCarryOverOnState] = useState(getCarryOver());
@@ -1451,15 +2671,35 @@ jobs:
               await Promise.all([loadBalances(accts), loadRangeData(), loadCarryOver()]);
             };
 
+            const noteSuggestions = useMemo(() => {
+              const q = search.trim().toLowerCase();
+              if (!q) return [];
+              const seen = new Set();
+              const out = [];
+              yearTransactions.forEach((t) => {
+                const n = String(t.note || "").trim();
+                if (n && n.toLowerCase().includes(q) && !seen.has(n.toLowerCase())) {
+                  seen.add(n.toLowerCase());
+                  out.push(n);
+                }
+              });
+              return out.slice(0, 6);
+            }, [search, yearTransactions]);
+
             const summary = useMemo(() => {
               const s = { income: 0, expense: 0 };
               transactions.forEach((tx) => {
+                if (filter?.categories?.length && !filter.categories.includes(tx.category)) return;
+                if (filter?.accounts?.length) {
+                  const ok = filter.accounts.includes(tx.from_account_name) || filter.accounts.includes(tx.to_account_name);
+                  if (!ok) return;
+                }
                 const eff = getEffectiveTxType(tx, transferExpenseAccounts);
                 if (eff === "income") s.income += Number(tx.amount) || 0;
                 if (eff === "expense") s.expense += Number(tx.amount) || 0;
               });
               return s;
-            }, [transactions, transferExpenseAccounts]);
+            }, [transactions, transferExpenseAccounts, filter]);
 
             const expenseCategories = useMemo(() => {
               const map = {};
@@ -1510,15 +2750,43 @@ jobs:
                     anchorDate={anchorDate}
                     setAnchorDate={setAnchorDate}
                     lockType={nav === "trans"}
+                    onToggleSearch={() => { setNav("trans"); setTopTab("daily"); setShowSearch((s) => !s); }}
+                    onOpenFilter={() => setFilterOpen(true)}
+                    hasActiveFilter={Boolean(filter?.categories?.length || filter?.accounts?.length || filter?.type)}
                   />
 
                   {showSearch && (
-                    <div className="px-2.5 my-1.5 flex items-center gap-2">
-                      <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-1.5 flex-1">
-                        <Search size={15} className="text-muted-foreground" />
-                        <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search transactions..." className="flex-1 bg-transparent text-sm outline-none" />
+                    <div className="px-2.5 my-1.5 relative">
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-1.5 flex-1">
+                          <Search size={15} className="text-muted-foreground" />
+                          <input
+                            autoFocus
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Search note..."
+                            className="flex-1 bg-transparent text-sm outline-none"
+                          />
+                        </div>
+                        <button type="button" onClick={() => { setShowSearch(false); setSearch(""); }} className="p-2 rounded-lg bg-card border border-border">
+                          <X size={16} />
+                        </button>
                       </div>
-                      <button type="button" onClick={() => { setShowSearch(false); setSearch(""); }} className="p-2 rounded-lg bg-card border border-border"><X size={16} /></button>
+
+                      {noteSuggestions.length > 0 && (
+                        <div className="mt-1 bg-card border border-border rounded-xl shadow-md divide-y divide-border">
+                          {noteSuggestions.map((sug) => (
+                            <button
+                              key={sug}
+                              type="button"
+                              onClick={() => setSearch(sug)}
+                              className="w-full text-left px-3 py-2 text-xs font-semibold text-red-600 hover:bg-slate-50"
+                            >
+                              {sug}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1554,6 +2822,10 @@ jobs:
                           onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }}
                           search={search}
                           filter={filter}
+                          carryOver={carryOver}
+                          carryOverOn={carryOverOn}
+                          year={year}
+                          month={month}
                         />
                       )}
                       {nav === "trans" && topTab === "calendar" && (
@@ -1581,6 +2853,9 @@ jobs:
                           onToggleCarryOver={handleToggleCarryOver}
                           accounts={accounts}
                           balances={balances}
+                          year={year}
+                          month={month}
+                          onOpenConfig={() => setConfigOpen(true)}
                         />
                       )}
                       {nav === "trans" && topTab === "note" && <MMNoteView />}
@@ -1591,6 +2866,10 @@ jobs:
                           expenseData={expenseCategories}
                           incomeTotal={summary.income}
                           expenseTotal={summary.expense}
+                          transactions={yearTransactions}
+                          year={year}
+                          month={month}
+                          onEditTx={(tx) => { setEditTx(tx); setShowAdd(true); }}
                         />
                       )}
                       {nav === "accounts" && (
@@ -1599,6 +2878,7 @@ jobs:
                           balances={balances}
                           transactions={yearTransactions}
                           onReload={reloadAll}
+                          onEditTx={(tx) => { setEditTx(tx); setShowAdd(true); }}
                         />
                       )}
                       {nav === "more" && (
@@ -1606,19 +2886,11 @@ jobs:
                           onAction={onMoreAction}
                           carryOverOn={carryOverOn}
                           onToggleCarryOver={handleToggleCarryOver}
+                          onSettingsChanged={() => setCarryOverOnState(getCarryOver())}
                         />
                       )}
                     </>
                   )}
-                </div>
-
-                <div className="fixed left-4 bottom-20 z-30 flex flex-col gap-2">
-                  <button type="button" onClick={() => setFilter((f) => (f?.type === "expense" ? null : { type: "expense" }))} className={`w-10 h-10 rounded-full border flex items-center justify-center shadow ${filter?.type === "expense" ? "bg-red-600 text-white border-red-600" : "bg-card border-border"}`} title="Expense Filter">
-                    <SlidersHorizontal size={17} />
-                  </button>
-                  <button type="button" onClick={() => { setNav("trans"); setTopTab("daily"); setShowSearch((s) => !s); }} className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shadow" title="Search">
-                    <Search size={17} />
-                  </button>
                 </div>
 
                 <button
@@ -1639,6 +2911,21 @@ jobs:
                   accounts={accounts}
                   onSaved={reloadAll}
                   editTx={editTx}
+                />
+
+                <MMFilterSheet
+                  open={filterOpen}
+                  onOpenChange={setFilterOpen}
+                  transactions={transactions}
+                  accounts={accounts}
+                  activeFilter={filter}
+                  onApplyFilter={(f) => setFilter(f)}
+                />
+
+                <MMConfigPage
+                  open={configOpen}
+                  onOpenChange={setConfigOpen}
+                  onSettingsChanged={() => setCarryOverOnState(getCarryOver())}
                 />
               </div>
             );
