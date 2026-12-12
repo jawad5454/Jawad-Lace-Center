@@ -1,4 +1,4 @@
-name: Build Android APK
+ name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -19,7 +19,169 @@ jobs:
             unzip -o jawadlacecenter.zip
           fi
           rm -rf dist
-          mkdir -p src/lib src/components src/api src/pages
+          mkdir -p src/lib src/components/mm src/api src/pages
+
+          cat > src/lib/mmCategories.js <<'EOF'
+          export const CORAL = "#EF4444";
+          export const BLUE = "#2563EB";
+
+          export function formatRs(val) {
+            const n = Number(val) || 0;
+            return "Rs " + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+          }
+
+          export function nowLocalInput() {
+            const d = new Date();
+            d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+            return d.toISOString().slice(0, 16);
+          }
+
+          export const DEFAULT_EXPENSE_CATEGORIES = [
+            { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
+            { category: "Shop Expense", subcategories: ["Rent", "Electricity", "Internet"], savings: "0" },
+            { category: "Personal / Home", subcategories: ["Food", "Travel", "Family"], savings: "50" },
+            { category: "R100%POSSIBLE", subcategories: [], savings: "100" },
+            { category: "R50%POSSIBLE", subcategories: [], savings: "50" },
+            { category: "R0%POSSIBLE", subcategories: [], savings: "0" }
+          ];
+
+          export const DEFAULT_INCOME_CATEGORIES = [
+            { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" },
+            { category: "Profit", subcategories: [], savings: "0" },
+            { category: "Other Income", subcategories: [], savings: "0" }
+          ];
+          EOF
+
+          cat > src/lib/mmTheme.js <<'EOF'
+          export const CORAL = "#EF4444";
+          export const BLUE = "#2563EB";
+          EOF
+
+          cat > src/lib/mmRecurring.js <<'EOF'
+          export function buildTxFromRecurring(r, dateObj) {
+            return {
+              type: r.type || "expense",
+              amount: Number(r.amount) || 0,
+              from_account_name: r.from_account_name || "",
+              to_account_name: r.to_account_name || "",
+              category: r.category || "",
+              subcategory: r.subcategory || "",
+              savings_potential: r.savings_potential || "0",
+              note: r.note || r.label || "",
+              detail: r.detail || "",
+              tag: r.tag || "",
+              date: (dateObj || new Date()).toISOString()
+            };
+          }
+
+          export function advanceDueDate(dateObj, frequency = "monthly", interval = 1, dayOfMonth) {
+            const d = new Date(dateObj);
+            const step = Number(interval) || 1;
+            if (frequency === "daily") d.setDate(d.getDate() + step);
+            else if (frequency === "weekly") d.setDate(d.getDate() + step * 7);
+            else {
+              d.setMonth(d.getMonth() + step);
+              if (dayOfMonth) d.setDate(Math.min(Number(dayOfMonth), 28));
+            }
+            return d;
+          }
+          EOF
+
+          cat > src/lib/mmDateRange.js <<'EOF'
+          export function computeRange(rangeType, anchorDate, customStart, customEnd, monthStartDay = 1) {
+            const d = new Date(anchorDate || Date.now());
+            if (rangeType === "period" && customStart && customEnd) {
+              return { start: new Date(customStart), end: new Date(customEnd) };
+            }
+            if (rangeType === "annually") {
+              const start = new Date(d.getFullYear(), 0, 1);
+              const end = new Date(d.getFullYear() + 1, 0, 1);
+              return { start, end };
+            }
+            if (rangeType === "weekly") {
+              const day = d.getDay();
+              const diff = d.getDate() - day;
+              const start = new Date(d.getFullYear(), d.getMonth(), diff);
+              const end = new Date(d.getFullYear(), d.getMonth(), diff + 7);
+              return { start, end };
+            }
+            const startDay = Math.max(1, Math.min(28, Number(monthStartDay) || 1));
+            const start = new Date(d.getFullYear(), d.getMonth(), startDay);
+            const end = new Date(d.getFullYear(), d.getMonth() + 1, startDay);
+            return { start, end };
+          }
+          EOF
+
+          cat > src/lib/mmFilter.js <<'EOF'
+          export function applyMMFilter(transactions, filter) {
+            if (!Array.isArray(transactions) || !filter) return transactions || [];
+            return transactions.filter((tx) => {
+              if (filter.type && tx.type !== filter.type) return false;
+              if (filter.category && tx.category !== filter.category) return false;
+              if (filter.account && tx.from_account_name !== filter.account && tx.to_account_name !== filter.account) return false;
+              return true;
+            });
+          }
+          EOF
+
+          cat > src/lib/mmSettings.js <<'EOF'
+          import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES } from "./mmCategories";
+
+          export function getMonthStartDay() {
+            try { return Number(localStorage.getItem("mm_month_start_day")) || 1; } catch { return 1; }
+          }
+          export function hasPasscode() {
+            try { return Boolean(localStorage.getItem("mm_passcode")); } catch { return false; }
+          }
+          export function getPasscode() {
+            try { return localStorage.getItem("mm_passcode") || ""; } catch { return ""; }
+          }
+          export function getCarryOver() {
+            try { return localStorage.getItem("mm_carry_over") === "1"; } catch { return false; }
+          }
+          export function getTransferExpenseAccounts() {
+            try { return JSON.parse(localStorage.getItem("mm_transfer_exp_accts") || "[]"); } catch { return []; }
+          }
+          export function getEffectiveTxType(tx, transferExpenseAccounts = []) {
+            if (tx?.type === "transfer") {
+              if (transferExpenseAccounts.includes(tx.to_account_name)) return "expense";
+              if (transferExpenseAccounts.includes(tx.from_account_name)) return "income";
+            }
+            return tx?.type || "expense";
+          }
+          export function getEffectiveExpenseCategories() {
+            return DEFAULT_EXPENSE_CATEGORIES;
+          }
+          export function getEffectiveIncomeCategories() {
+            return DEFAULT_INCOME_CATEGORIES;
+          }
+          export function getSubcategoryEnabled() {
+            return true;
+          }
+          EOF
+
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const mmFiles = [
+            "MMDateRangeBar.jsx", "AddTransactionSheet.jsx", "ReconcileSaleSheet.jsx",
+            "MMRecurringSheet.jsx", "MMRecurringManager.jsx", "MMExportSheet.jsx",
+            "MMCategoryDrilldown.jsx", "MMDailyLedger.jsx", "MMCalendarView.jsx",
+            "MMMonthlyView.jsx", "MMTotalView.jsx", "MMNoteView.jsx", "MMStatsView.jsx",
+            "MMAccountsView.jsx", "MMMoreView.jsx", "MMBottomNav.jsx", "MMTopTabs.jsx",
+            "MMConfigPage.jsx", "MMAccountManager.jsx", "MMAccountsMenu.jsx",
+            "MMBackupSheet.jsx", "MMTotalStatsView.jsx", "BookmarksSheet.jsx",
+            "MMLockScreen.jsx", "AmountCalculator.jsx", "MMTour.jsx", "MMFilterSheet.jsx",
+            "MMFilterScreen.jsx", "MMCategoryDetail.jsx", "MMHamadLedger.jsx", "MMAccountDetail.jsx"
+          ];
+          for (const f of mmFiles) {
+            const full = path.join("src/components/mm", f);
+            if (!fs.existsSync(full)) {
+              const name = f.replace(/\.jsx$/, "");
+              fs.writeFileSync(full, `export default function ${name}() { return null; }\n`, "utf8");
+            }
+          }
+          '
 
           cat > src/api/base44Client.js <<'EOF'
           const ENTITY_PREFIX = 'jlc_entity_';
@@ -341,7 +503,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile({ file }) { return { file_url: '' }; },
+                async UploadFile() { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
