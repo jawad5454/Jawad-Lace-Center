@@ -13,7 +13,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + realbyte moneymanager + indexeddb + excel + drive patches
+      - name: Extract project zip and apply offline + realbyte moneymanager + xls/xlsx + indexeddb + drive patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
@@ -37,21 +37,22 @@ jobs:
           }
 
           export const DEFAULT_EXPENSE_CATEGORIES = [
-            { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
-            { category: "Shop Expense", subcategories: ["Rent", "Electricity", "Internet"], savings: "0" },
-            { category: "Food", subcategories: ["Tea / Snacks", "Lunch", "Dinner"], savings: "0" },
-            { category: "Transport", subcategories: ["Bike Fuel", "Fare", "Maintenance"], savings: "0" },
-            { category: "Personal / Home", subcategories: ["Family", "Shopping", "Medical"], savings: "50" },
             { category: "R100%POSSIBLE", subcategories: [], savings: "100" },
             { category: "R50%POSSIBLE", subcategories: [], savings: "50" },
-            { category: "R0%POSSIBLE", subcategories: [], savings: "0" }
+            { category: "R0%POSSIBLE", subcategories: [], savings: "0" },
+            { category: "Lost", subcategories: [], savings: "0" },
+            { category: "Other's", subcategories: [], savings: "0" },
+            { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
+            { category: "Shop Expense", subcategories: ["Rent", "Electricity", "Internet"], savings: "0" }
           ];
 
           export const DEFAULT_INCOME_CATEGORIES = [
-            { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" },
-            { category: "Allowance", subcategories: ["Salary", "Pocket"], savings: "0" },
             { category: "Profit", subcategories: [], savings: "0" },
-            { category: "Other Income", subcategories: [], savings: "0" }
+            { category: "WI-FI", subcategories: [], savings: "0" },
+            { category: "Other's", subcategories: [], savings: "0" },
+            { category: "Amanats", subcategories: [], savings: "0" },
+            { category: "Gifts", subcategories: [], savings: "0" },
+            { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" }
           ];
           EOF
 
@@ -286,7 +287,7 @@ jobs:
               const list = transactions.filter((t) => {
                 if (filter?.type && t.type !== filter.type) return false;
                 if (!q) return true;
-                return [t.note, t.category, t.subcategory, t.from_account_name, t.to_account_name]
+                return [t.note, t.detail, t.category, t.subcategory, t.from_account_name, t.to_account_name]
                   .filter(Boolean)
                   .some((s) => String(s).toLowerCase().includes(q));
               });
@@ -354,9 +355,9 @@ jobs:
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className="text-xs font-bold text-slate-500">{tx.category || tx.type}</span>
-                                {tx.subcategory && <span className="text-[11px] text-muted-foreground">· {tx.subcategory}</span>}
+                                {tx.subcategory && <span className="text-[11px] text-muted-foreground truncate">· {tx.subcategory}</span>}
                               </div>
-                              <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.category || tx.type}</div>
+                              <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.detail || tx.category || tx.type}</div>
                               {accLine && <div className="text-[11px] text-muted-foreground truncate">{accLine}</div>}
                             </div>
                             <div className="text-sm font-extrabold shrink-0" style={{ color: isInc ? BLUE : isTr ? "#334155" : CORAL }}>
@@ -612,7 +613,7 @@ jobs:
           export default function MMAccountsView({ accounts = [], balances = {}, transactions = [], onReload }) {
             const [selectedAcc, setSelectedAcc] = useState(null);
             const [newName, setNewName] = useState("");
-            const [newGroup, setNewGroup] = useState("Cash");
+            const [newGroup, setNewGroup] = useState("JAWAD AHMAD");
             const [newStart, setNewStart] = useState("0");
             const [adding, setAdding] = useState(false);
 
@@ -681,11 +682,14 @@ jobs:
                 <form onSubmit={createAcc} className="bg-card border border-border rounded-xl p-3 space-y-2">
                   <div className="text-xs font-extrabold">Add Account</div>
                   <div className="flex gap-2">
-                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Account name (e.g. EasyPaisa)" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Account name" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
                     <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs">
-                      <option value="Cash">Cash</option>
-                      <option value="Accounts">Accounts</option>
-                      <option value="Card">Card</option>
+                      <option value="JAWAD AHMAD">JAWAD AHMAD</option>
+                      <option value="AL BURAQ LACE CENTER">AL BURAQ LACE CENTER</option>
+                      <option value="FINANCIAL ACCOUNT'S">FINANCIAL ACCOUNT'S</option>
+                      <option value="Loan">Loan</option>
+                      <option value="Overdrafts">Overdrafts</option>
+                      <option value="SAVING'S">SAVING'S</option>
                     </select>
                   </div>
                   <div className="flex gap-2">
@@ -698,7 +702,7 @@ jobs:
 
                 {accounts.length === 0 ? (
                   <div className="bg-card border border-border rounded-xl p-4 text-center text-sm text-muted-foreground">
-                    Koi account nahi mila. Excel import karo ya upar se add karo.
+                    Koi account nahi mila. Backup file import karo ya upar se add karo.
                   </div>
                 ) : (
                   accounts.map((acc) => {
@@ -712,7 +716,7 @@ jobs:
                       >
                         <div>
                           <div className="text-sm font-bold">{acc.name}</div>
-                          <div className="text-xs text-muted-foreground">{acc.group_name || "Cash"}</div>
+                          <div className="text-xs text-muted-foreground">{acc.group_name || "JAWAD AHMAD"}</div>
                         </div>
                         <div className="text-sm font-extrabold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
                       </button>
@@ -811,10 +815,11 @@ jobs:
           export default function AddTransactionSheet({ open, onOpenChange, accounts = [], onSaved, editTx, prefillTx }) {
             const [type, setType] = useState("expense");
             const [amount, setAmount] = useState("");
-            const [category, setCategory] = useState("Stock / Lace");
-            const [fromAcc, setFromAcc] = useState("Cash on hand");
-            const [toAcc, setToAcc] = useState("Alburaq");
+            const [category, setCategory] = useState("R100%POSSIBLE");
+            const [fromAcc, setFromAcc] = useState("JAWAD AHMAD");
+            const [toAcc, setToAcc] = useState("ALBURAQ");
             const [note, setNote] = useState("");
+            const [detail, setDetail] = useState("");
             const [dateStr, setDateStr] = useState(nowLocalInput());
             const [saving, setSaving] = useState(false);
 
@@ -823,18 +828,20 @@ jobs:
               if (src) {
                 setType(src.type || "expense");
                 setAmount(String(src.amount ?? ""));
-                setCategory(src.category || (src.type === "income" ? "Sale" : "Stock / Lace"));
-                setFromAcc(src.from_account_name || accounts[0]?.name || "Cash on hand");
-                setToAcc(src.to_account_name || accounts[1]?.name || accounts[0]?.name || "Alburaq");
+                setCategory(src.category || (src.type === "income" ? "Profit" : "R100%POSSIBLE"));
+                setFromAcc(src.from_account_name || accounts[0]?.name || "JAWAD AHMAD");
+                setToAcc(src.to_account_name || accounts[1]?.name || accounts[0]?.name || "ALBURAQ");
                 setNote(src.note || "");
+                setDetail(src.detail || "");
                 setDateStr(src.date ? new Date(src.date).toISOString().slice(0, 16) : nowLocalInput());
               } else {
                 setType("expense");
                 setAmount("");
-                setCategory("Stock / Lace");
-                setFromAcc(accounts[0]?.name || "Cash on hand");
-                setToAcc(accounts[1]?.name || accounts[0]?.name || "Alburaq");
+                setCategory("R100%POSSIBLE");
+                setFromAcc(accounts[0]?.name || "JAWAD AHMAD");
+                setToAcc(accounts[1]?.name || accounts[0]?.name || "ALBURAQ");
                 setNote("");
+                setDetail("");
                 setDateStr(nowLocalInput());
               }
             }, [editTx, prefillTx, accounts, open]);
@@ -846,16 +853,17 @@ jobs:
             const handleSubmit = async (e) => {
               e.preventDefault();
               const num = Number(amount);
-              if (!num || num <= 0) return;
+              if (isNaN(num) || num < 0) return;
               setSaving(true);
               try {
                 const payload = {
                   type,
                   amount: num,
-                  category: type === "transfer" ? "Transfer" : category,
+                  category: type === "transfer" ? "" : category,
                   from_account_name: type === "income" ? "" : fromAcc,
                   to_account_name: type === "expense" ? "" : toAcc,
                   note,
+                  detail,
                   date: new Date(dateStr || Date.now()).toISOString()
                 };
                 if (editTx?.id) {
@@ -882,7 +890,7 @@ jobs:
 
             return (
               <div className="fixed inset-0 z-50 bg-black/50 flex items-end justify-center">
-                <form onSubmit={handleSubmit} className="bg-card text-foreground w-full max-w-md rounded-t-2xl p-4 space-y-3 border-t border-border">
+                <form onSubmit={handleSubmit} className="bg-card text-foreground w-full max-w-md rounded-t-2xl p-4 space-y-2.5 border-t border-border max-h-[90vh] overflow-y-auto">
                   <div className="flex items-center justify-between">
                     <strong className="text-base">{editTx ? "Edit Transaction" : "Add Transaction"}</strong>
                     <button type="button" onClick={() => onOpenChange(false)} className="px-2.5 py-1 text-xs rounded-lg border border-border">Close</button>
@@ -895,7 +903,7 @@ jobs:
                         type="button"
                         onClick={() => {
                           setType(t);
-                          setCategory(t === "income" ? "Sale" : "Stock / Lace");
+                          setCategory(t === "income" ? "Profit" : "R100%POSSIBLE");
                         }}
                         className={`py-2 rounded-xl text-xs font-bold capitalize border ${type === t ? "bg-slate-900 text-white border-slate-900" : "border-border"}`}
                       >
@@ -922,7 +930,7 @@ jobs:
                     <div>
                       <label className="text-xs font-semibold block mb-1">From Account</label>
                       <select value={fromAcc} onChange={(e) => setFromAcc(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm">
-                        {(accounts.length ? accounts : [{ name: "Cash on hand" }, { name: "Alburaq" }]).map((a) => (
+                        {(accounts.length ? accounts : [{ name: "JAWAD AHMAD" }, { name: "ALBURAQ" }]).map((a) => (
                           <option key={a.name} value={a.name}>{a.name}</option>
                         ))}
                       </select>
@@ -933,7 +941,7 @@ jobs:
                     <div>
                       <label className="text-xs font-semibold block mb-1">To Account</label>
                       <select value={toAcc} onChange={(e) => setToAcc(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm">
-                        {(accounts.length ? accounts : [{ name: "Alburaq" }, { name: "Cash on hand" }]).map((a) => (
+                        {(accounts.length ? accounts : [{ name: "ALBURAQ" }, { name: "JAWAD AHMAD" }]).map((a) => (
                           <option key={a.name} value={a.name}>{a.name}</option>
                         ))}
                       </select>
@@ -947,7 +955,12 @@ jobs:
 
                   <div>
                     <label className="text-xs font-semibold block mb-1">Note</label>
-                    <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Details..." className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm" />
+                    <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note..." className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm" />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Detail</label>
+                    <input type="text" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="Extra details..." className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm" />
                   </div>
 
                   <div className="flex gap-2 pt-1">
@@ -1396,8 +1409,8 @@ jobs:
               setLoading(true);
               try {
                 const [txPage, yrPage] = await Promise.all([
-                  base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 1000 }),
-                  base44.entities.MMTransaction.filter({ date: { $gte: new Date(year, 0, 1).toISOString(), $lt: new Date(year + 1, 0, 1).toISOString() } }, { sort: "-date", limit: 3000 })
+                  base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 2000 }),
+                  base44.entities.MMTransaction.filter({ date: { $gte: new Date(year, 0, 1).toISOString(), $lt: new Date(year + 1, 0, 1).toISOString() } }, { sort: "-date", limit: 6000 })
                 ]);
                 setTransactions(txPage.items || []);
                 setYearTransactions(yrPage.items || []);
@@ -1657,29 +1670,107 @@ jobs:
             } catch {}
           }
 
-          async function syncAccountsFromHisab(hisabRows) {
-            if (!Array.isArray(hisabRows) || !hisabRows.length || !window.__jlcStorage) return;
-            const existing = await window.__jlcStorage.getEntityRows('MMAccount');
-            const seen = new Set((existing || []).map((a) => String(a?.name || '').trim()).filter(Boolean));
-            const added = [];
-            hisabRows.forEach((r, idx) => {
-              const names = [r?.from_account_name, r?.to_account_name].map((s) => String(s || '').trim()).filter(Boolean);
-              names.forEach((n, j) => {
-                if (!seen.has(n)) {
-                  seen.add(n);
-                  added.push({
-                    id: 'mm_acc_' + Date.now() + '_' + idx + '_' + j,
-                    name: n,
-                    group_name: n.toLowerCase().includes('cash') ? 'Cash' : 'Accounts',
-                    starting_balance: 0,
-                    sort_order: seen.size
-                  });
+          function decodeXmlText(str) {
+            return String(str || '')
+              .replace(/<[^>]+>/g, '')
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&apos;/g, "'")
+              .trim();
+          }
+
+          function parseSpreadsheetXmlText(xmlText) {
+            const sheets = {};
+            const wsRegex = /<Worksheet\b([^>]*)>([\s\S]*?)<\/Worksheet>/gi;
+            let wsMatch;
+            let idx = 0;
+            while ((wsMatch = wsRegex.exec(xmlText)) !== null) {
+              const attrs = wsMatch[1] || '';
+              const body = wsMatch[2] || '';
+              const nameMatch = attrs.match(/(?:ss:)?Name="([^"]+)"/i);
+              const sheetName = nameMatch ? nameMatch[1] : `Sheet_${idx}`;
+              idx++;
+
+              const rowRegex = /<Row\b[^>]*>([\s\S]*?)<\/Row>/gi;
+              const rawRows = [];
+              let rMatch;
+              while ((rMatch = rowRegex.exec(body)) !== null) {
+                const rBody = rMatch[1] || '';
+                const cellRegex = /<Cell\b[^>]*>([\s\S]*?)<\/Cell>/gi;
+                const cells = [];
+                let cMatch;
+                while ((cMatch = cellRegex.exec(rBody)) !== null) {
+                  const cBody = cMatch[1] || '';
+                  const dMatch = cBody.match(/<Data\b[^>]*>([\s\S]*?)<\/Data>/i);
+                  cells.push(dMatch ? decodeXmlText(dMatch[1]) : '');
                 }
-              });
-            });
-            if (added.length) {
-              await window.__jlcStorage.setEntityRows('MMAccount', [...(existing || []), ...added]);
+                if (cells.some((v) => v !== '')) {
+                  rawRows.push(cells);
+                }
+              }
+
+              if (rawRows.length > 1) {
+                const headers = rawRows[0];
+                const objs = rawRows.slice(1).map((r) => {
+                  const obj = {};
+                  headers.forEach((h, i) => {
+                    if (h) obj[h] = r[i] ?? '';
+                  });
+                  return obj;
+                });
+                sheets[sheetName] = objs;
+              } else {
+                sheets[sheetName] = [];
+              }
             }
+            return sheets;
+          }
+
+          async function syncAccountsFromTransactions(txRows, accountRows) {
+            if (!window.__jlcStorage) return;
+            const existing = await window.__jlcStorage.getEntityRows('MMAccount');
+            const byName = new Map();
+            (existing || []).forEach((a) => {
+              const n = String(a?.name || '').trim();
+              if (n) byName.set(n, a);
+            });
+
+            if (Array.isArray(accountRows)) {
+              accountRows.forEach((r, idx) => {
+                const n = String(r?.name || '').trim();
+                if (!n) return;
+                byName.set(n, {
+                  id: byName.get(n)?.id || ('mm_acc_imp_' + idx + '_' + n.replace(/\W+/g, '_')),
+                  name: n,
+                  group_name: String(r?.group_name || 'JAWAD AHMAD').trim() || 'JAWAD AHMAD',
+                  role: String(r?.role || 'asset').trim() || 'asset',
+                  starting_balance: Number(r?.starting_balance) || 0,
+                  sort_order: idx + 1
+                });
+              });
+            }
+
+            if (Array.isArray(txRows)) {
+              txRows.forEach((r, idx) => {
+                [r?.from_account_name, r?.to_account_name].forEach((rawN, j) => {
+                  const n = String(rawN || '').trim();
+                  if (n && !byName.has(n)) {
+                    byName.set(n, {
+                      id: 'mm_acc_tx_' + idx + '_' + j + '_' + n.replace(/\W+/g, '_'),
+                      name: n,
+                      group_name: 'JAWAD AHMAD',
+                      role: 'asset',
+                      starting_balance: 0,
+                      sort_order: byName.size + 1
+                    });
+                  }
+                });
+              });
+            }
+
+            await window.__jlcStorage.setEntityRows('MMAccount', Array.from(byName.values()));
           }
 
           export async function collectAllData() {
@@ -1705,11 +1796,10 @@ jobs:
                 await window.__jlcStorage.setEntityRows(name, rows);
               }
             }
-            if (Array.isArray(entitiesObj.Hisab) && window.__jlcStorage) {
-              if (!entitiesObj.MMTransaction) {
-                await window.__jlcStorage.setEntityRows('MMTransaction', entitiesObj.Hisab);
-              }
-              await syncAccountsFromHisab(entitiesObj.Hisab);
+            const txSource = entitiesObj.Transactions || entitiesObj.MMTransaction || entitiesObj.Hisab;
+            if (Array.isArray(txSource) && window.__jlcStorage) {
+              await window.__jlcStorage.setEntityRows('MMTransaction', txSource);
+              await syncAccountsFromTransactions(txSource, entitiesObj.Accounts || entitiesObj.MMAccount);
             }
           }
 
@@ -1773,24 +1863,43 @@ jobs:
 
           export async function importBackupXlsx(file) {
             const buf = await file.arrayBuffer();
-            const wb = XLSX.read(buf, { type: 'array' });
+            const textStart = new TextDecoder().decode(buf.slice(0, 120)).trim();
             const summary = {};
-            let hisabRows = null;
-            for (const sheetName of wb.SheetNames) {
-              const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
-              const rows = rawRows.map(normalizeImportedRow);
-              if (window.__jlcStorage) {
-                await window.__jlcStorage.setEntityRows(sheetName, rows);
+            let parsedSheets = {};
+
+            if (textStart.startsWith('<?xml') || textStart.startsWith('<Workbook') || textStart.startsWith('<html')) {
+              const fullText = new TextDecoder('utf-8').decode(buf);
+              parsedSheets = parseSpreadsheetXmlText(fullText);
+              for (const [sheetName, rawRows] of Object.entries(parsedSheets)) {
+                const rows = (rawRows || []).map(normalizeImportedRow);
+                if (window.__jlcStorage) {
+                  await window.__jlcStorage.setEntityRows(sheetName, rows);
+                }
+                summary[sheetName] = rows.length;
               }
-              if (sheetName === 'Hisab') hisabRows = rows;
-              summary[sheetName] = rows.length;
+            } else {
+              const wb = XLSX.read(buf, { type: 'array' });
+              for (const sheetName of wb.SheetNames) {
+                const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+                const rows = rawRows.map(normalizeImportedRow);
+                parsedSheets[sheetName] = rows;
+                if (window.__jlcStorage) {
+                  await window.__jlcStorage.setEntityRows(sheetName, rows);
+                }
+                summary[sheetName] = rows.length;
+              }
             }
-            if (Array.isArray(hisabRows) && window.__jlcStorage) {
-              if (!summary.MMTransaction) {
-                await window.__jlcStorage.setEntityRows('MMTransaction', hisabRows);
-                summary.MMTransaction = hisabRows.length;
-              }
-              await syncAccountsFromHisab(hisabRows);
+
+            const txRows = parsedSheets.Transactions || parsedSheets.MMTransaction || parsedSheets.Hisab;
+            const accRows = parsedSheets.Accounts || parsedSheets.MMAccount;
+            if (Array.isArray(txRows) && window.__jlcStorage) {
+              await window.__jlcStorage.setEntityRows('MMTransaction', txRows);
+              summary.MMTransaction = txRows.length;
+            }
+            if (Array.isArray(txRows) || Array.isArray(accRows)) {
+              await syncAccountsFromTransactions(txRows, accRows);
+              const savedAccs = await window.__jlcStorage.getEntityRows('MMAccount');
+              summary.MMAccount = savedAccs.length;
             }
             return summary;
           }
@@ -2026,7 +2135,7 @@ jobs:
                           onClick={() => fileRef.current?.click()}
                           style={{ flex: 1, padding: '10px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8 }}
                         >
-                          Import Excel (.xlsx)
+                          Import Backup (.xls/.xlsx)
                         </button>
                         <button
                           type="button"
@@ -2036,7 +2145,7 @@ jobs:
                         >
                           Export Excel (.xlsx)
                         </button>
-                        <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={handleFileImport} />
+                        <input ref={fileRef} type="file" accept=".xls,.xlsx,.xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={handleFileImport} />
                       </div>
 
                       <div style={{ marginTop: 14 }}>
