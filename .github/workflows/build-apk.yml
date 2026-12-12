@@ -1728,6 +1728,23 @@ jobs:
             return sheets;
           }
 
+          function readFileBuffer(file) {
+            return new Promise((resolve, reject) => {
+              if (file && typeof file.arrayBuffer === 'function') {
+                file.arrayBuffer().then(resolve).catch(() => fallbackReader(file, resolve, reject));
+              } else {
+                fallbackReader(file, resolve, reject);
+              }
+            });
+          }
+
+          function fallbackReader(file, resolve, reject) {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('File read failed'));
+            reader.readAsArrayBuffer(file);
+          }
+
           async function syncAccountsFromTransactions(txRows, accountRows) {
             if (!window.__jlcStorage) return;
             const existing = await window.__jlcStorage.getEntityRows('MMAccount');
@@ -1862,13 +1879,15 @@ jobs:
           }
 
           export async function importBackupXlsx(file) {
-            const buf = await file.arrayBuffer();
-            const textStart = new TextDecoder().decode(buf.slice(0, 120)).trim();
+            if (!file) throw new Error('Koi file select nahi hui.');
+            const buf = await readFileBuffer(file);
+            const bytes = new Uint8Array(buf);
+            const head = String.fromCharCode.apply(null, bytes.slice(0, 80)).trim();
             const summary = {};
             let parsedSheets = {};
 
-            if (textStart.startsWith('<?xml') || textStart.startsWith('<Workbook') || textStart.startsWith('<html')) {
-              const fullText = new TextDecoder('utf-8').decode(buf);
+            if (head.startsWith('<?xml') || head.includes('<Workbook') || head.toLowerCase().includes('<html')) {
+              const fullText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
               parsedSheets = parseSpreadsheetXmlText(fullText);
               for (const [sheetName, rawRows] of Object.entries(parsedSheets)) {
                 const rows = (rawRows || []).map(normalizeImportedRow);
@@ -1878,7 +1897,7 @@ jobs:
                 summary[sheetName] = rows.length;
               }
             } else {
-              const wb = XLSX.read(buf, { type: 'array' });
+              const wb = XLSX.read(bytes, { type: 'array' });
               for (const sheetName of wb.SheetNames) {
                 const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
                 const rows = rawRows.map(normalizeImportedRow);
@@ -2006,13 +2025,13 @@ jobs:
               const file = e.target.files?.[0];
               if (!file) return;
               setBusy(true);
-              setStatus('');
+              setStatus('File import ho rahi hai...');
               try {
                 const summary = await importBackupXlsx(file);
                 setStatus('Import ho gaya: ' + JSON.stringify(summary) + ' — Reloading...');
                 setTimeout(() => window.location.reload(), 900);
               } catch (err) {
-                setStatus('Import error: ' + err.message);
+                setStatus('Import error: ' + (err?.message || String(err)));
               } finally {
                 setBusy(false);
                 e.target.value = '';
@@ -2145,7 +2164,7 @@ jobs:
                         >
                           Export Excel (.xlsx)
                         </button>
-                        <input ref={fileRef} type="file" accept=".xls,.xlsx,.xml,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={handleFileImport} />
+                        <input ref={fileRef} type="file" accept="*/*" hidden onChange={handleFileImport} />
                       </div>
 
                       <div style={{ marginTop: 14 }}>
