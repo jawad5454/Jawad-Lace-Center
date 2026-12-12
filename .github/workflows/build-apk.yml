@@ -341,7 +341,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile() { return { file_url: '' }; },
+                async UploadFile({ file }) { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
@@ -1157,6 +1157,7 @@ jobs:
 
           cat > src/components/BackupModal.jsx <<'EOF'
           import React, { useRef, useState, useEffect } from 'react';
+          import MoneyManager from '@/pages/MoneyManager';
           import {
             getDriveWebhookUrl,
             setDriveWebhookUrl,
@@ -1169,6 +1170,7 @@ jobs:
           export default function BackupModal() {
             const fileRef = useRef(null);
             const [open, setOpen] = useState(false);
+            const [mmOpen, setMmOpen] = useState(false);
             const [url, setUrl] = useState('');
             const [status, setStatus] = useState('');
             const [busy, setBusy] = useState(false);
@@ -1264,6 +1266,50 @@ jobs:
                   Backup / Drive
                 </button>
 
+                {mmOpen && (
+                  <div
+                    style={{
+                      position: 'fixed',
+                      inset: 0,
+                      zIndex: 10001,
+                      background: '#f8fafc',
+                      overflowY: 'auto'
+                    }}
+                  >
+                    <div
+                      style={{
+                        position: 'sticky',
+                        top: 0,
+                        zIndex: 10002,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 14px',
+                        background: '#0f172a',
+                        color: '#fff'
+                      }}
+                    >
+                      <strong style={{ fontSize: 15 }}>Money Manager · Hisab</strong>
+                      <button
+                        type="button"
+                        onClick={() => setMmOpen(false)}
+                        style={{
+                          background: '#ef4444',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 8,
+                          padding: '6px 12px',
+                          fontSize: 13,
+                          fontWeight: 600
+                        }}
+                      >
+                        Band Karo
+                      </button>
+                    </div>
+                    <MoneyManager />
+                  </div>
+                )}
+
                 {open && (
                   <div
                     style={{
@@ -1283,7 +1329,17 @@ jobs:
                         <button type="button" onClick={() => setOpen(false)} style={{ padding: '4px 10px' }}>X</button>
                       </div>
 
-                      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          onClick={() => { setOpen(false); setMmOpen(true); }}
+                          style={{ width: '100%', padding: '10px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600 }}
+                        >
+                          Money Manager Page Kholo
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                         <button
                           type="button"
                           disabled={busy}
