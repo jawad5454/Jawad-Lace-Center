@@ -13,7 +13,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + moneymanager + indexeddb + excel + drive patches
+      - name: Extract project zip and apply offline + realbyte moneymanager + indexeddb + excel + drive patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
@@ -39,7 +39,9 @@ jobs:
           export const DEFAULT_EXPENSE_CATEGORIES = [
             { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
             { category: "Shop Expense", subcategories: ["Rent", "Electricity", "Internet"], savings: "0" },
-            { category: "Personal / Home", subcategories: ["Food", "Travel", "Family"], savings: "50" },
+            { category: "Food", subcategories: ["Tea / Snacks", "Lunch", "Dinner"], savings: "0" },
+            { category: "Transport", subcategories: ["Bike Fuel", "Fare", "Maintenance"], savings: "0" },
+            { category: "Personal / Home", subcategories: ["Family", "Shopping", "Medical"], savings: "50" },
             { category: "R100%POSSIBLE", subcategories: [], savings: "100" },
             { category: "R50%POSSIBLE", subcategories: [], savings: "50" },
             { category: "R0%POSSIBLE", subcategories: [], savings: "0" }
@@ -47,6 +49,7 @@ jobs:
 
           export const DEFAULT_INCOME_CATEGORIES = [
             { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" },
+            { category: "Allowance", subcategories: ["Salary", "Pocket"], savings: "0" },
             { category: "Profit", subcategories: [], savings: "0" },
             { category: "Other Income", subcategories: [], savings: "0" }
           ];
@@ -130,6 +133,9 @@ jobs:
           export function getMonthStartDay() {
             try { return Number(localStorage.getItem("mm_month_start_day")) || 1; } catch { return 1; }
           }
+          export function setMonthStartDay(day) {
+            try { localStorage.setItem("mm_month_start_day", String(day || 1)); } catch {}
+          }
           export function hasPasscode() {
             try { return Boolean(localStorage.getItem("mm_passcode")); } catch { return false; }
           }
@@ -138,6 +144,9 @@ jobs:
           }
           export function getCarryOver() {
             try { return localStorage.getItem("mm_carry_over") === "1"; } catch { return false; }
+          }
+          export function setCarryOver(val) {
+            try { localStorage.setItem("mm_carry_over", val ? "1" : "0"); } catch {}
           }
           export function getTransferExpenseAccounts() {
             try { return JSON.parse(localStorage.getItem("mm_transfer_exp_accts") || "[]"); } catch { return []; }
@@ -183,11 +192,11 @@ jobs:
 
             return (
               <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card">
-                <div className="flex items-center gap-1">
-                  <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg border border-border"><ChevronLeft size={16} /></button>
-                  <button type="button" onClick={() => setAnchorDate(new Date())} className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-border">Today</button>
-                  <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg border border-border"><ChevronRight size={16} /></button>
-                  <span className="ml-2 text-sm font-bold">{label}</span>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg border border-border bg-background"><ChevronLeft size={16} /></button>
+                  <span className="px-2 text-sm font-bold">{label}</span>
+                  <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg border border-border bg-background"><ChevronRight size={16} /></button>
+                  <button type="button" onClick={() => setAnchorDate(new Date())} className="ml-1 px-2 py-1 text-[11px] font-semibold rounded-lg border border-border bg-background">Today</button>
                 </div>
                 {!lockType && setRangeType && (
                   <select value={rangeType} onChange={(e) => setRangeType(e.target.value)} className="text-xs border border-border rounded-lg px-2 py-1 bg-background">
@@ -220,7 +229,7 @@ jobs:
                     key={t.id}
                     type="button"
                     onClick={() => onChange(t.id)}
-                    className={`py-1.5 text-xs font-semibold rounded-lg ${value === t.id ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${value === t.id ? "bg-slate-900 text-white" : "text-muted-foreground"}`}
                   >
                     {t.label}
                   </button>
@@ -252,7 +261,7 @@ jobs:
                       key={item.id}
                       type="button"
                       onClick={() => onChange(item.id)}
-                      className={`flex flex-col items-center justify-center py-1 text-xs font-semibold ${active ? "text-primary" : "text-muted-foreground"}`}
+                      className={`flex flex-col items-center justify-center py-1 text-xs font-bold ${active ? "text-red-600" : "text-muted-foreground"}`}
                     >
                       <Icon size={18} />
                       <span className="mt-0.5">{item.label}</span>
@@ -265,50 +274,530 @@ jobs:
           EOF
 
           cat > src/components/mm/MMDailyLedger.jsx <<'EOF'
-          import React from "react";
+          import React, { useMemo } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
 
-          export default function MMDailyLedger({ transactions = [], onEdit, hasMore, loadingMore, onLoadMore, search = "" }) {
-            const q = search.trim().toLowerCase();
-            const list = q
-              ? transactions.filter((t) => [t.note, t.category, t.subcategory, t.from_account_name, t.to_account_name].filter(Boolean).some((s) => String(s).toLowerCase().includes(q)))
-              : transactions;
+          const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-            if (!list.length) {
-              return <div className="p-6 text-center text-sm text-muted-foreground">Is period mein koi transaction nahi mili.</div>;
+          export default function MMDailyLedger({ transactions = [], onEdit, hasMore, loadingMore, onLoadMore, search = "", filter = null }) {
+            const grouped = useMemo(() => {
+              const q = search.trim().toLowerCase();
+              const list = transactions.filter((t) => {
+                if (filter?.type && t.type !== filter.type) return false;
+                if (!q) return true;
+                return [t.note, t.category, t.subcategory, t.from_account_name, t.to_account_name]
+                  .filter(Boolean)
+                  .some((s) => String(s).toLowerCase().includes(q));
+              });
+
+              const map = {};
+              list.forEach((tx) => {
+                const d = new Date(tx.date || Date.now());
+                const key = isNaN(d.getTime())
+                  ? "Unknown"
+                  : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                if (!map[key]) {
+                  map[key] = {
+                    key,
+                    dayNum: isNaN(d.getTime()) ? "--" : String(d.getDate()).padStart(2, "0"),
+                    weekDay: isNaN(d.getTime()) ? "" : WEEKDAYS[d.getDay()],
+                    monthYear: isNaN(d.getTime()) ? "" : `${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`,
+                    income: 0,
+                    expense: 0,
+                    items: []
+                  };
+                }
+                const amt = Number(tx.amount) || 0;
+                if (tx.type === "income") map[key].income += amt;
+                if (tx.type === "expense") map[key].expense += amt;
+                map[key].items.push(tx);
+              });
+
+              return Object.values(map).sort((a, b) => (a.key < b.key ? 1 : -1));
+            }, [transactions, search, filter]);
+
+            if (!grouped.length) {
+              return <div className="p-8 text-center text-sm text-muted-foreground">No transactions in this period. Tap + to add.</div>;
             }
 
             return (
-              <div className="px-3 space-y-2 pb-20">
-                {list.map((tx) => {
-                  const isInc = tx.type === "income";
-                  const isTr = tx.type === "transfer";
+              <div className="px-2.5 space-y-3 pb-24">
+                {grouped.map((g) => (
+                  <div key={g.key} className="bg-card border border-border rounded-xl overflow-hidden">
+                    <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-extrabold text-slate-900">{g.dayNum}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">{g.weekDay}</span>
+                        <span className="text-muted-foreground font-medium">{g.monthYear}</span>
+                      </div>
+                      <div className="flex items-center gap-3 font-bold">
+                        <span style={{ color: BLUE }}>{formatRs(g.income)}</span>
+                        <span style={{ color: CORAL }}>{formatRs(g.expense)}</span>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-border">
+                      {g.items.map((tx) => {
+                        const isInc = tx.type === "income";
+                        const isTr = tx.type === "transfer";
+                        const accLine = isTr
+                          ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}`
+                          : (tx.from_account_name || tx.to_account_name || "");
+                        return (
+                          <button
+                            key={tx.id}
+                            type="button"
+                            onClick={() => onEdit && onEdit(tx)}
+                            className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 active:bg-slate-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-slate-500">{tx.category || tx.type}</span>
+                                {tx.subcategory && <span className="text-[11px] text-muted-foreground">· {tx.subcategory}</span>}
+                              </div>
+                              <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.category || tx.type}</div>
+                              {accLine && <div className="text-[11px] text-muted-foreground truncate">{accLine}</div>}
+                            </div>
+                            <div className="text-sm font-extrabold shrink-0" style={{ color: isInc ? BLUE : isTr ? "#334155" : CORAL }}>
+                              {isInc ? "+" : isTr ? "" : "-"}{formatRs(tx.amount)}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                {hasMore && (
+                  <button type="button" disabled={loadingMore} onClick={onLoadMore} className="w-full py-2.5 rounded-xl border border-border bg-card text-xs font-bold">
+                    {loadingMore ? "Loading..." : "Load More"}
+                  </button>
+                )}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMCalendarView.jsx <<'EOF'
+          import React, { useMemo, useState } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+          export default function MMCalendarView({ transactions = [], year, month, onEdit }) {
+            const [selectedDay, setSelectedDay] = useState(null);
+
+            const { cells, byDay } = useMemo(() => {
+              const firstDay = new Date(year, month, 1).getDay();
+              const daysInMonth = new Date(year, month + 1, 0).getDate();
+              const map = {};
+              transactions.forEach((tx) => {
+                const d = new Date(tx.date);
+                if (isNaN(d.getTime()) || d.getFullYear() !== year || d.getMonth() !== month) return;
+                const day = d.getDate();
+                if (!map[day]) map[day] = { income: 0, expense: 0, items: [] };
+                const amt = Number(tx.amount) || 0;
+                if (tx.type === "income") map[day].income += amt;
+                if (tx.type === "expense") map[day].expense += amt;
+                map[day].items.push(tx);
+              });
+              const arr = [];
+              for (let i = 0; i < firstDay; i++) arr.push(null);
+              for (let d = 1; d <= daysInMonth; d++) arr.push(d);
+              return { cells: arr, byDay: map };
+            }, [transactions, year, month]);
+
+            const activeItems = selectedDay ? (byDay[selectedDay]?.items || []) : [];
+
+            return (
+              <div className="px-2.5 space-y-3 pb-24">
+                <div className="bg-card border border-border rounded-xl overflow-hidden">
+                  <div className="grid grid-cols-7 bg-slate-100 border-b border-border text-[11px] font-bold text-center py-1.5">
+                    {DAYS.map((d) => <div key={d} className={d === "Sun" ? "text-red-500" : d === "Sat" ? "text-blue-600" : ""}>{d}</div>)}
+                  </div>
+                  <div className="grid grid-cols-7">
+                    {cells.map((day, idx) => {
+                      if (!day) return <div key={`e-${idx}`} className="h-14 border-b border-r border-border bg-slate-50/50" />;
+                      const info = byDay[day];
+                      const isSel = selectedDay === day;
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => setSelectedDay(day)}
+                          className={`h-14 p-1 border-b border-r border-border flex flex-col justify-between text-left ${isSel ? "bg-amber-50 ring-1 ring-inset ring-amber-400" : "bg-card"}`}
+                        >
+                          <span className="text-[11px] font-bold">{day}</span>
+                          <div className="leading-tight">
+                            {info?.income > 0 && <div className="text-[9px] font-bold truncate" style={{ color: BLUE }}>+{Math.round(info.income)}</div>}
+                            {info?.expense > 0 && <div className="text-[9px] font-bold truncate" style={{ color: CORAL }}>-{Math.round(info.expense)}</div>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {selectedDay && (
+                  <div className="bg-card border border-border rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-extrabold">Day {selectedDay} Transactions ({activeItems.length})</div>
+                    {!activeItems.length ? (
+                      <div className="text-xs text-muted-foreground">No transactions on this day.</div>
+                    ) : (
+                      activeItems.map((tx) => (
+                        <button key={tx.id} type="button" onClick={() => onEdit && onEdit(tx)} className="w-full flex justify-between text-xs py-1.5 border-t border-border">
+                          <span className="font-semibold truncate">{tx.note || tx.category || tx.type}</span>
+                          <span className="font-bold" style={{ color: tx.type === "income" ? BLUE : CORAL }}>{formatRs(tx.amount)}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMMonthlyView.jsx <<'EOF'
+          import React, { useMemo } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+          export default function MMMonthlyView({ transactions = [], year, setAnchorDate, onOpenMonth }) {
+            const rows = useMemo(() => {
+              const map = {};
+              for (let m = 0; m < 12; m++) {
+                map[m] = { monthIndex: m, label: `${MONTHS[m]} ${year}`, income: 0, expense: 0 };
+              }
+              transactions.forEach((tx) => {
+                const d = new Date(tx.date);
+                if (isNaN(d.getTime()) || d.getFullYear() !== year) return;
+                const m = d.getMonth();
+                const amt = Number(tx.amount) || 0;
+                if (tx.type === "income") map[m].income += amt;
+                if (tx.type === "expense") map[m].expense += amt;
+              });
+              return Object.values(map).reverse();
+            }, [transactions, year]);
+
+            return (
+              <div className="px-2.5 space-y-2 pb-24">
+                {rows.map((r) => {
+                  const net = r.income - r.expense;
                   return (
                     <button
-                      key={tx.id}
+                      key={r.monthIndex}
                       type="button"
-                      onClick={() => onEdit && onEdit(tx)}
-                      className="w-full text-left bg-card border border-border rounded-xl p-3 flex items-center justify-between gap-2 active:scale-[0.99]"
+                      onClick={() => {
+                        if (setAnchorDate) setAnchorDate(new Date(year, r.monthIndex, 1));
+                        if (onOpenMonth) onOpenMonth();
+                      }}
+                      className="w-full bg-card border border-border rounded-xl p-3 flex items-center justify-between text-left"
                     >
-                      <div className="min-w-0">
-                        <div className="text-xs text-muted-foreground">{String(tx.date || "").slice(0, 10)} · {tx.category || tx.type}</div>
-                        <div className="text-sm font-semibold truncate">{tx.note || tx.subcategory || tx.type}</div>
-                        <div className="text-xs text-muted-foreground truncate">
-                          {tx.from_account_name || ""}{tx.from_account_name && tx.to_account_name ? " -> " : ""}{tx.to_account_name || ""}
-                        </div>
+                      <div>
+                        <div className="text-sm font-extrabold">{r.label}</div>
+                        <div className="text-xs font-semibold" style={{ color: net >= 0 ? BLUE : CORAL }}>Net: {formatRs(net)}</div>
                       </div>
-                      <div className="text-sm font-bold shrink-0" style={{ color: isInc ? BLUE : isTr ? "#0f172a" : CORAL }}>
-                        {isInc ? "+" : isTr ? "" : "-"}{formatRs(tx.amount)}
+                      <div className="text-right text-xs font-bold space-y-0.5">
+                        <div style={{ color: BLUE }}>In: {formatRs(r.income)}</div>
+                        <div style={{ color: CORAL }}>Out: {formatRs(r.expense)}</div>
                       </div>
                     </button>
                   );
                 })}
-                {hasMore && (
-                  <button type="button" disabled={loadingMore} onClick={onLoadMore} className="w-full py-2.5 rounded-xl border border-border bg-card text-xs font-semibold">
-                    {loadingMore ? "Loading..." : "Load More"}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMTotalView.jsx <<'EOF'
+          import React from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          export default function MMTotalView({ income = 0, expense = 0, carryOver = 0, carryOverOn = false, onToggleCarryOver, accounts = [], balances = {} }) {
+            const totalAccBalance = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
+            const effectiveInc = income + (carryOverOn && carryOver > 0 ? carryOver : 0);
+            const effectiveExp = expense + (carryOverOn && carryOver < 0 ? Math.abs(carryOver) : 0);
+            const balance = effectiveInc - effectiveExp;
+
+            return (
+              <div className="px-2.5 space-y-3 pb-24">
+                <div className="bg-card border border-border rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex justify-between font-bold">
+                    <span>Carry-over · بقیہ</span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${carryOverOn ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}
+                    >
+                      {carryOverOn ? "ON" : "OFF"}
+                    </button>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Previous Net Carry-over</span>
+                    <span className="font-bold" style={{ color: carryOver >= 0 ? BLUE : CORAL }}>{formatRs(carryOver)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-border pt-2">
+                    <span className="text-muted-foreground">Period Income</span>
+                    <span className="font-bold" style={{ color: BLUE }}>{formatRs(effectiveInc)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Period Expense</span>
+                    <span className="font-bold" style={{ color: CORAL }}>{formatRs(effectiveExp)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-border pt-2 text-sm font-extrabold">
+                    <span>Net Balance</span>
+                    <span style={{ color: balance >= 0 ? BLUE : CORAL }}>{formatRs(balance)}</span>
+                  </div>
+                </div>
+
+                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase text-muted-foreground">All Accounts Balance</span>
+                  <span className="text-base font-extrabold" style={{ color: totalAccBalance >= 0 ? BLUE : CORAL }}>{formatRs(totalAccBalance)}</span>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMNoteView.jsx <<'EOF'
+          import React, { useState, useEffect } from "react";
+
+          const KEY = "jlc_mm_notes_v1";
+
+          export default function MMNoteView() {
+            const [text, setText] = useState("");
+            const [savedMsg, setSavedMsg] = useState("");
+
+            useEffect(() => {
+              try { setText(localStorage.getItem(KEY) || ""); } catch {}
+            }, []);
+
+            const save = (val) => {
+              setText(val);
+              try { localStorage.setItem(KEY, val); } catch {}
+              setSavedMsg("Saved");
+              setTimeout(() => setSavedMsg(""), 1200);
+            };
+
+            return (
+              <div className="px-2.5 pb-24 space-y-2">
+                <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
+                  <span>Quick Hisab Notes</span>
+                  <span>{savedMsg}</span>
+                </div>
+                <textarea
+                  value={text}
+                  onChange={(e) => save(e.target.value)}
+                  rows={12}
+                  placeholder="Rozana ke hisab, udhar, ya yaad-dasht yahan likhein..."
+                  className="w-full bg-card border border-border rounded-xl p-3 text-sm outline-none"
+                />
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMAccountsView.jsx <<'EOF'
+          import React, { useState } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { base44 } from "@/api/base44Client";
+
+          export default function MMAccountsView({ accounts = [], balances = {}, transactions = [], onReload }) {
+            const [selectedAcc, setSelectedAcc] = useState(null);
+            const [newName, setNewName] = useState("");
+            const [newGroup, setNewGroup] = useState("Cash");
+            const [newStart, setNewStart] = useState("0");
+            const [adding, setAdding] = useState(false);
+
+            const total = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
+
+            const createAcc = async (e) => {
+              e.preventDefault();
+              if (!newName.trim()) return;
+              setAdding(true);
+              try {
+                await base44.entities.MMAccount.create({
+                  name: newName.trim(),
+                  group_name: newGroup,
+                  starting_balance: Number(newStart) || 0,
+                  sort_order: accounts.length + 1
+                });
+                setNewName("");
+                setNewStart("0");
+                if (onReload) await onReload();
+              } finally {
+                setAdding(false);
+              }
+            };
+
+            if (selectedAcc) {
+              const bal = Number(balances[selectedAcc.name] ?? selectedAcc.starting_balance) || 0;
+              const accTx = transactions.filter((t) => t.from_account_name === selectedAcc.name || t.to_account_name === selectedAcc.name);
+              return (
+                <div className="px-2.5 space-y-3 pb-24">
+                  <button type="button" onClick={() => setSelectedAcc(null)} className="px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-bold">
+                    &lt;- Back to Accounts
                   </button>
+                  <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
+                    <div>
+                      <div className="text-base font-extrabold">{selectedAcc.name}</div>
+                      <div className="text-xs text-muted-foreground">{selectedAcc.group_name || "Account"}</div>
+                    </div>
+                    <div className="text-base font-extrabold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
+                  </div>
+                  <div className="bg-card border border-border rounded-xl divide-y divide-border">
+                    {!accTx.length ? (
+                      <div className="p-4 text-xs text-muted-foreground text-center">No transactions in this account.</div>
+                    ) : (
+                      accTx.map((tx) => (
+                        <div key={tx.id} className="p-3 flex justify-between text-xs">
+                          <div>
+                            <div className="font-bold">{tx.note || tx.category || tx.type}</div>
+                            <div className="text-muted-foreground">{String(tx.date || "").slice(0, 10)}</div>
+                          </div>
+                          <div className="font-extrabold" style={{ color: tx.type === "income" ? BLUE : CORAL }}>{formatRs(tx.amount)}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="px-2.5 space-y-3 pb-24">
+                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase text-muted-foreground">Total Assets</span>
+                  <span className="text-base font-extrabold" style={{ color: total >= 0 ? BLUE : CORAL }}>{formatRs(total)}</span>
+                </div>
+
+                <form onSubmit={createAcc} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                  <div className="text-xs font-extrabold">Add Account</div>
+                  <div className="flex gap-2">
+                    <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Account name (e.g. EasyPaisa)" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                    <select value={newGroup} onChange={(e) => setNewGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs">
+                      <option value="Cash">Cash</option>
+                      <option value="Accounts">Accounts</option>
+                      <option value="Card">Card</option>
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <input type="number" step="any" value={newStart} onChange={(e) => setNewStart(e.target.value)} placeholder="Starting balance" className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                    <button type="submit" disabled={adding} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                      {adding ? "..." : "Add"}
+                    </button>
+                  </div>
+                </form>
+
+                {accounts.length === 0 ? (
+                  <div className="bg-card border border-border rounded-xl p-4 text-center text-sm text-muted-foreground">
+                    Koi account nahi mila. Excel import karo ya upar se add karo.
+                  </div>
+                ) : (
+                  accounts.map((acc) => {
+                    const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
+                    return (
+                      <button
+                        key={acc.id || acc.name}
+                        type="button"
+                        onClick={() => setSelectedAcc(acc)}
+                        className="w-full text-left bg-card border border-border rounded-xl p-3 flex items-center justify-between"
+                      >
+                        <div>
+                          <div className="text-sm font-bold">{acc.name}</div>
+                          <div className="text-xs text-muted-foreground">{acc.group_name || "Cash"}</div>
+                        </div>
+                        <div className="text-sm font-extrabold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
+                      </button>
+                    );
+                  })
                 )}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMStatsView.jsx <<'EOF'
+          import React from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          export default function MMStatsView({ incomeData = [], expenseData = [], incomeTotal = 0, expenseTotal = 0 }) {
+            return (
+              <div className="px-2.5 space-y-3 pb-24">
+                <div className="bg-card border border-border rounded-xl p-3">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-xs font-extrabold uppercase text-muted-foreground">Expenses Breakdown</span>
+                    <span className="text-sm font-extrabold" style={{ color: CORAL }}>{formatRs(expenseTotal)}</span>
+                  </div>
+                  <div className="space-y-2">
+                    {expenseData.length ? expenseData.map((item) => {
+                      const pct = expenseTotal > 0 ? Math.round((item.amount / expenseTotal) * 100) : 0;
+                      return (
+                        <div key={item.category} className="space-y-1 border-t border-border pt-2 text-xs">
+                          <div className="flex justify-between font-bold">
+                            <span>{item.category} ({pct}%)</span>
+                            <span style={{ color: CORAL }}>{formatRs(item.amount)}</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full" style={{ width: `${Math.min(100, pct)}%`, background: CORAL }} />
+                          </div>
+                        </div>
+                      );
+                    }) : <div className="text-xs text-muted-foreground">No expense data</div>}
+                  </div>
+                </div>
+
+                <div className="bg-card border border-border rounded-xl p-3">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-xs font-extrabold uppercase text-muted-foreground">Income Breakdown</span>
+                    <span className="text-sm font-extrabold" style={{ color: BLUE }}>{formatRs(incomeTotal)}</span>
+                  </div>
+                  <div className="space-y-2">
+                    {incomeData.length ? incomeData.map((item) => {
+                      const pct = incomeTotal > 0 ? Math.round((item.amount / incomeTotal) * 100) : 0;
+                      return (
+                        <div key={item.category} className="space-y-1 border-t border-border pt-2 text-xs">
+                          <div className="flex justify-between font-bold">
+                            <span>{item.category} ({pct}%)</span>
+                            <span style={{ color: BLUE }}>{formatRs(item.amount)}</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full" style={{ width: `${Math.min(100, pct)}%`, background: BLUE }} />
+                          </div>
+                        </div>
+                      );
+                    }) : <div className="text-xs text-muted-foreground">No income data</div>}
+                  </div>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMMoreView.jsx <<'EOF'
+          import React from "react";
+
+          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver }) {
+            return (
+              <div className="px-2.5 space-y-2 pb-24">
+                <button type="button" onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)} className="w-full flex items-center justify-between bg-card border border-border rounded-xl p-3 text-sm font-semibold">
+                  <span>Carry-over · بقیہ</span>
+                  <span className="text-xs font-extrabold">{carryOverOn ? "ON" : "OFF"}</span>
+                </button>
+                <button type="button" onClick={() => onAction && onAction("backup")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
+                  Backup / Excel / Google Drive
+                </button>
+                <button type="button" onClick={() => onAction && onAction("accounts")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
+                  Accounts & Balances
+                </button>
               </div>
             );
           }
@@ -408,7 +897,7 @@ jobs:
                           setType(t);
                           setCategory(t === "income" ? "Sale" : "Stock / Lace");
                         }}
-                        className={`py-2 rounded-xl text-xs font-bold capitalize border ${type === t ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}
+                        className={`py-2 rounded-xl text-xs font-bold capitalize border ${type === t ? "bg-slate-900 text-white border-slate-900" : "border-border"}`}
                       >
                         {t}
                       </button>
@@ -467,110 +956,11 @@ jobs:
                         Delete
                       </button>
                     )}
-                    <button type="submit" disabled={saving} className="flex-1 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-bold">
+                    <button type="submit" disabled={saving} className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold">
                       {saving ? "Saving..." : "Save"}
                     </button>
                   </div>
                 </form>
-              </div>
-            );
-          }
-          EOF
-
-          cat > src/components/mm/MMAccountsView.jsx <<'EOF'
-          import React from "react";
-          import { formatRs } from "@/lib/mmCategories";
-          import { CORAL, BLUE } from "@/lib/mmTheme";
-
-          export default function MMAccountsView({ accounts = [], balances = {}, onOpenAccount }) {
-            const total = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
-            return (
-              <div className="px-3 space-y-3 pb-20">
-                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase text-muted-foreground">Total Balance</span>
-                  <span className="text-base font-bold" style={{ color: total >= 0 ? BLUE : CORAL }}>{formatRs(total)}</span>
-                </div>
-                {accounts.length === 0 ? (
-                  <div className="bg-card border border-border rounded-xl p-4 text-center text-sm text-muted-foreground">
-                    Koi account nahi mila. Excel import karo ya naya account banao.
-                  </div>
-                ) : (
-                  accounts.map((acc) => {
-                    const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
-                    return (
-                      <button
-                        key={acc.id || acc.name}
-                        type="button"
-                        onClick={() => onOpenAccount && onOpenAccount(acc)}
-                        className="w-full text-left bg-card border border-border rounded-xl p-3 flex items-center justify-between"
-                      >
-                        <div>
-                          <div className="text-sm font-bold">{acc.name}</div>
-                          <div className="text-xs text-muted-foreground">{acc.group_name || "Account"}</div>
-                        </div>
-                        <div className="text-sm font-bold" style={{ color: bal >= 0 ? BLUE : CORAL }}>{formatRs(bal)}</div>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            );
-          }
-          EOF
-
-          cat > src/components/mm/MMStatsView.jsx <<'EOF'
-          import React from "react";
-          import { formatRs } from "@/lib/mmCategories";
-          import { CORAL, BLUE } from "@/lib/mmTheme";
-
-          export default function MMStatsView({ incomeData = [], expenseData = [], incomeTotal = 0, expenseTotal = 0 }) {
-            return (
-              <div className="px-3 space-y-4 pb-20">
-                <div className="bg-card border border-border rounded-xl p-3">
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-bold uppercase text-muted-foreground">Expenses</span>
-                    <span className="text-sm font-bold" style={{ color: CORAL }}>{formatRs(expenseTotal)}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {expenseData.length ? expenseData.map((item) => (
-                      <div key={item.category} className="flex justify-between text-xs border-t border-border pt-1.5">
-                        <span>{item.category}</span>
-                        <span className="font-bold">{formatRs(item.amount)}</span>
-                      </div>
-                    )) : <div className="text-xs text-muted-foreground">No expense data</div>}
-                  </div>
-                </div>
-                <div className="bg-card border border-border rounded-xl p-3">
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="text-xs font-bold uppercase text-muted-foreground">Income</span>
-                    <span className="text-sm font-bold" style={{ color: BLUE }}>{formatRs(incomeTotal)}</span>
-                  </div>
-                  <div className="space-y-2">
-                    {incomeData.length ? incomeData.map((item) => (
-                      <div key={item.category} className="flex justify-between text-xs border-t border-border pt-1.5">
-                        <span>{item.category}</span>
-                        <span className="font-bold">{formatRs(item.amount)}</span>
-                      </div>
-                    )) : <div className="text-xs text-muted-foreground">No income data</div>}
-                  </div>
-                </div>
-              </div>
-            );
-          }
-          EOF
-
-          cat > src/components/mm/MMMoreView.jsx <<'EOF'
-          import React from "react";
-
-          export default function MMMoreView({ onAction }) {
-            return (
-              <div className="px-3 space-y-2 pb-20">
-                <button type="button" onClick={() => onAction && onAction("backup")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
-                  Backup / Excel / Google Drive
-                </button>
-                <button type="button" onClick={() => onAction && onAction("accounts")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
-                  Accounts Summary
-                </button>
               </div>
             );
           }
@@ -919,7 +1309,7 @@ jobs:
               Core: {
                 async InvokeLLM() { return ''; },
                 async SendEmail() { return { ok: true }; },
-                async UploadFile({ file }) { return { file_url: '' }; },
+                async UploadFile() { return { file_url: '' }; },
                 async GenerateImage() { return { url: '' }; },
                 async ExtractDataFromUploadedFile() { return {}; }
               }
@@ -933,54 +1323,43 @@ jobs:
           cat > src/pages/MoneyManager.jsx <<'EOF'
           import { useState, useEffect, useCallback, useMemo } from "react";
           import { base44 } from "@/api/base44Client";
-          import { Plus, Star, Search, SlidersHorizontal, X } from "lucide-react";
+          import { Plus, Search, SlidersHorizontal, X } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
-          import { buildTxFromRecurring, advanceDueDate } from "@/lib/mmRecurring";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { computeRange } from "@/lib/mmDateRange";
-          import { applyMMFilter } from "@/lib/mmFilter";
           import MMDateRangeBar from "@/components/mm/MMDateRangeBar";
           import AddTransactionSheet from "@/components/mm/AddTransactionSheet";
           import MMDailyLedger from "@/components/mm/MMDailyLedger";
+          import MMCalendarView from "@/components/mm/MMCalendarView";
+          import MMMonthlyView from "@/components/mm/MMMonthlyView";
+          import MMTotalView from "@/components/mm/MMTotalView";
+          import MMNoteView from "@/components/mm/MMNoteView";
           import MMStatsView from "@/components/mm/MMStatsView";
           import MMAccountsView from "@/components/mm/MMAccountsView";
           import MMMoreView from "@/components/mm/MMMoreView";
           import MMBottomNav from "@/components/mm/MMBottomNav";
           import MMTopTabs from "@/components/mm/MMTopTabs";
-          import { getMonthStartDay, getPasscode, hasPasscode, getCarryOver, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
-
-          const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+          import { getMonthStartDay, getCarryOver, setCarryOver, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
 
           export default function MoneyManager() {
             const [accounts, setAccounts] = useState([]);
             const [balances, setBalances] = useState({});
-            const [recurring, setRecurring] = useState([]);
             const [nav, setNav] = useState("trans");
             const [topTab, setTopTab] = useState("daily");
             const [rangeType, setRangeType] = useState("monthly");
             const [anchorDate, setAnchorDate] = useState(new Date());
             const [customStart, setCustomStart] = useState(null);
             const [customEnd, setCustomEnd] = useState(null);
-            const [monthlyData, setMonthlyData] = useState([]);
-            const [monthlyLoadedKey, setMonthlyLoadedKey] = useState(null);
-            const [lastMonthExp, setLastMonthExp] = useState(0);
             const [transactions, setTransactions] = useState([]);
-            const [hasMore, setHasMore] = useState(false);
-            const [cursor, setCursor] = useState(null);
+            const [yearTransactions, setYearTransactions] = useState([]);
             const [loading, setLoading] = useState(true);
-            const [loadingMore, setLoadingMore] = useState(false);
-
             const [showAdd, setShowAdd] = useState(false);
             const [editTx, setEditTx] = useState(null);
-            const [prefillTx, setPrefillTx] = useState(null);
-            const [settingsKey, setSettingsKey] = useState(0);
             const [search, setSearch] = useState("");
             const [showSearch, setShowSearch] = useState(false);
             const [filter, setFilter] = useState(null);
-            const [selectedAccount, setSelectedAccount] = useState(null);
-            const [weekFilter, setWeekFilter] = useState(null);
-            const [carryOver, setCarryOver] = useState(0);
-            const [carryOverOn, setCarryOverOn] = useState(getCarryOver());
+            const [carryOver, setCarryOverVal] = useState(0);
+            const [carryOverOn, setCarryOverOnState] = useState(getCarryOver());
 
             const year = anchorDate.getFullYear();
             const month = anchorDate.getMonth();
@@ -992,53 +1371,13 @@ jobs:
             const rangeStart = rangeStartDate.toISOString();
             const rangeEnd = rangeEndDate.toISOString();
 
-            const transferExpenseAccounts = useMemo(() => getTransferExpenseAccounts(), [settingsKey]);
-
-            const monthSummary = useMemo(() => {
-              const s = { income: 0, expense: 0 };
-              transactions.forEach((tx) => {
-                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
-                if (eff === "income") s.income += Number(tx.amount) || 0;
-                if (eff === "expense") s.expense += Number(tx.amount) || 0;
-              });
-              return s;
-            }, [transactions, transferExpenseAccounts]);
-
-            const categoryData = useMemo(() => {
-              const map = {};
-              transactions.forEach((tx) => {
-                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
-                if (eff !== "expense") return;
-                const cat = tx.category || "—";
-                if (!map[cat]) map[cat] = 0;
-                map[cat] += Number(tx.amount) || 0;
-              });
-              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
-            }, [transactions, transferExpenseAccounts]);
-
-            const incomeCategoryData = useMemo(() => {
-              const map = {};
-              transactions.forEach((tx) => {
-                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
-                if (eff !== "income") return;
-                const cat = tx.category || "—";
-                if (!map[cat]) map[cat] = 0;
-                map[cat] += Number(tx.amount) || 0;
-              });
-              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
-            }, [transactions, transferExpenseAccounts]);
-
-            const filteredTx = useMemo(() => applyMMFilter(transactions, filter), [transactions, filter]);
+            const transferExpenseAccounts = useMemo(() => getTransferExpenseAccounts(), []);
 
             const loadAccounts = useCallback(async () => {
-              const data = await base44.entities.MMAccount.list("sort_order", 100);
-              setAccounts(Array.isArray(data) ? data : []);
-              return Array.isArray(data) ? data : [];
-            }, []);
-
-            const loadRecurring = useCallback(async () => {
-              try { const data = await base44.entities.MMRecurring.list("-next_due_date", 200); setRecurring(Array.isArray(data) ? data : []); return Array.isArray(data) ? data : []; }
-              catch (e) { return []; }
+              const data = await base44.entities.MMAccount.list("sort_order", 200);
+              const list = Array.isArray(data) ? data : [];
+              setAccounts(list);
+              return list;
             }, []);
 
             const loadBalances = useCallback(async (accts) => {
@@ -1056,121 +1395,83 @@ jobs:
             const loadRangeData = useCallback(async () => {
               setLoading(true);
               try {
-                const txPage = await base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 500 });
+                const [txPage, yrPage] = await Promise.all([
+                  base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 1000 }),
+                  base44.entities.MMTransaction.filter({ date: { $gte: new Date(year, 0, 1).toISOString(), $lt: new Date(year + 1, 0, 1).toISOString() } }, { sort: "-date", limit: 3000 })
+                ]);
                 setTransactions(txPage.items || []);
-                setHasMore(txPage.has_more || false);
-                setCursor(txPage.next_cursor || null);
-              } catch (e) {}
-              setLoading(false);
-            }, [rangeStart, rangeEnd]);
+                setYearTransactions(yrPage.items || []);
+              } finally {
+                setLoading(false);
+              }
+            }, [rangeStart, rangeEnd, year]);
 
-            const CARRYOVER_START = "2022-09-01T00:00:00.000Z";
             const loadCarryOver = useCallback(async () => {
               try {
                 const agg = await base44.entities.MMTransaction.aggregate({
-                  query: { date: { $gte: CARRYOVER_START, $lt: rangeStart } },
+                  query: { date: { $lt: rangeStart } },
                   groupBy: "type",
                   sum: ["amount"],
                 });
                 const inc = agg.rows?.find((r) => r.type === "income")?.sum_amount || 0;
                 const exp = agg.rows?.find((r) => r.type === "expense")?.sum_amount || 0;
-                setCarryOver(inc - exp);
-              } catch { setCarryOver(0); }
-            }, [rangeStart]);
-
-            const loadMonthlyTrend = useCallback(async () => {
-              try {
-                const sixMonthsAgo = new Date(year, month - 5, 1).toISOString();
-                const agg = await base44.entities.MMTransaction.aggregate({
-                  query: { date: { $gte: sixMonthsAgo } },
-                  dateBucket: { field: "date", unit: "month" },
-                  groupBy: "type",
-                  sum: ["amount"],
-                });
-                const map = {};
-                (agg.rows || []).forEach((r) => {
-                  const parts = String(r.date || "").split("-");
-                  const y = Number(parts[0]); const m = Number(parts[1]) - 1;
-                  if (isNaN(y) || isNaN(m)) return;
-                  const key = `${y}-${m}`;
-                  if (!map[key]) map[key] = { label: `${MONTH_SHORT[m]} ${String(y).slice(2)}`, income: 0, expense: 0, sort: y * 12 + m };
-                  if (r.type === "income") map[key].income = Number(r.sum_amount) || 0;
-                  if (r.type === "expense") map[key].expense = Number(r.sum_amount) || 0;
-                });
-                const arr = Object.values(map).sort((a, b) => a.sort - b.sort);
-                setMonthlyData(arr);
-                setMonthlyLoadedKey(`${year}-${month}`);
-                const lmSort = year * 12 + (month - 1);
-                const lmRow = arr.find((m) => m.sort === lmSort);
-                setLastMonthExp(lmRow ? lmRow.expense : 0);
-              } catch (e) { setMonthlyData([]); }
-            }, [year, month]);
-
-            const processDueRecurring = useCallback(async (recs) => {
-              const now = new Date();
-              const due = (recs || []).filter((r) => r.status === "active" && r.next_due_date && new Date(r.next_due_date) <= now);
-              if (due.length === 0) return false;
-              let createdAny = false;
-              for (const r of due) {
-                if (r.mode === "auto") {
-                  let next = new Date(r.next_due_date);
-                  let count = 0; const limit = 12;
-                  while (next <= now && count < limit) {
-                    try { await base44.entities.MMTransaction.create(buildTxFromRecurring(r, next)); createdAny = true; } catch (e) { break; }
-                    next = advanceDueDate(next, r.frequency, r.frequency_interval || 1, r.day_of_month);
-                    count++;
-                  }
-                  try { await base44.entities.MMRecurring.update(r.id, { next_due_date: next.toISOString(), last_created_date: new Date().toISOString() }); } catch (e) {}
-                }
+                setCarryOverVal((Number(inc) || 0) - (Number(exp) || 0));
+              } catch {
+                setCarryOverVal(0);
               }
-              return createdAny;
-            }, []);
-
-            const loadMore = async () => {
-              if (!hasMore || loadingMore) return;
-              setLoadingMore(true);
-              try {
-                const page = await base44.entities.MMTransaction.filter({ date: { $gte: rangeStart, $lt: rangeEnd } }, { sort: "-date", limit: 500, cursor });
-                setTransactions((prev) => [...prev, ...(page.items || [])]);
-                setHasMore(page.has_more || false);
-                setCursor(page.next_cursor || null);
-              } catch (e) {}
-              setLoadingMore(false);
-            };
+            }, [rangeStart]);
 
             useEffect(() => {
               (async () => {
                 const accts = await loadAccounts();
-                const recs = await loadRecurring();
-                const createdAny = await processDueRecurring(recs);
                 await loadBalances(accts);
-                if (createdAny) loadRecurring();
               })();
-            }, []);
+            }, [loadAccounts, loadBalances]);
 
             useEffect(() => { loadRangeData(); }, [loadRangeData]);
             useEffect(() => { loadCarryOver(); }, [loadCarryOver]);
-            useEffect(() => {
-              if ((topTab === "monthly" || topTab === "total") && monthlyLoadedKey !== `${year}-${month}`) loadMonthlyTrend();
-            }, [topTab, year, month, monthlyLoadedKey, loadMonthlyTrend]);
 
-            const handleEdit = (tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); };
-            const onSaved = async () => {
+            const reloadAll = async () => {
               setShowAdd(false);
               setEditTx(null);
-              setPrefillTx(null);
               const accts = await loadAccounts();
-              await loadBalances(accts);
-              await loadRangeData();
-              await loadCarryOver();
+              await Promise.all([loadBalances(accts), loadRangeData(), loadCarryOver()]);
             };
 
-            const dailyTransactions = useMemo(() => {
-              if (!weekFilter) return filteredTx;
-              const s = new Date(weekFilter.start).getTime();
-              const e = new Date(weekFilter.end).getTime();
-              return filteredTx.filter((tx) => { const t = new Date(tx.date).getTime(); return t >= s && t <= e; });
-            }, [filteredTx, weekFilter]);
+            const summary = useMemo(() => {
+              const s = { income: 0, expense: 0 };
+              transactions.forEach((tx) => {
+                const eff = getEffectiveTxType(tx, transferExpenseAccounts);
+                if (eff === "income") s.income += Number(tx.amount) || 0;
+                if (eff === "expense") s.expense += Number(tx.amount) || 0;
+              });
+              return s;
+            }, [transactions, transferExpenseAccounts]);
+
+            const expenseCategories = useMemo(() => {
+              const map = {};
+              transactions.forEach((tx) => {
+                if (getEffectiveTxType(tx, transferExpenseAccounts) !== "expense") return;
+                const c = tx.category || "Uncategorized";
+                map[c] = (map[c] || 0) + (Number(tx.amount) || 0);
+              });
+              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+            }, [transactions, transferExpenseAccounts]);
+
+            const incomeCategories = useMemo(() => {
+              const map = {};
+              transactions.forEach((tx) => {
+                if (getEffectiveTxType(tx, transferExpenseAccounts) !== "income") return;
+                const c = tx.category || "Uncategorized";
+                map[c] = (map[c] || 0) + (Number(tx.amount) || 0);
+              });
+              return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
+            }, [transactions, transferExpenseAccounts]);
+
+            const handleToggleCarryOver = (nextVal) => {
+              setCarryOver(nextVal);
+              setCarryOverOnState(nextVal);
+            };
 
             const onMoreAction = (key) => {
               if (key === "backup") {
@@ -1181,56 +1482,47 @@ jobs:
               }
             };
 
-            if (loading && transactions.length === 0) return (
-              <div className="flex items-center justify-center h-64">
-                <div className="w-7 h-7 border-[3px] border-border border-t-primary rounded-full animate-spin" />
-              </div>
-            );
-
-            const carryAsset = carryOverOn ? Math.max(carryOver, 0) : 0;
-            const carryExpense = carryOverOn ? Math.max(-carryOver, 0) : 0;
-            const displayIncome = monthSummary.income + carryAsset;
-            const displayExpense = monthSummary.expense + carryExpense;
-            const totalWithCarry = displayIncome - displayExpense;
+            const carryInc = carryOverOn && carryOver > 0 ? carryOver : 0;
+            const carryExp = carryOverOn && carryOver < 0 ? Math.abs(carryOver) : 0;
+            const dispInc = summary.income + carryInc;
+            const dispExp = summary.expense + carryExp;
+            const dispTotal = dispInc - dispExp;
 
             return (
-              <div className="pb-24 min-h-screen">
+              <div className="pb-24 min-h-screen bg-background text-foreground">
                 <div className="sticky top-0 z-20 bg-background">
                   <MMDateRangeBar
                     rangeType={rangeType}
                     setRangeType={setRangeType}
                     anchorDate={anchorDate}
                     setAnchorDate={setAnchorDate}
-                    customStart={customStart}
-                    customEnd={customEnd}
-                    rangeStart={rangeStartDate}
-                    rangeEnd={rangeEndDate}
-                    compact={nav === "stats"}
                     lockType={nav === "trans"}
                   />
+
                   {showSearch && (
-                    <div className="px-2 my-1.5 flex items-center gap-2">
+                    <div className="px-2.5 my-1.5 flex items-center gap-2">
                       <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-1.5 flex-1">
                         <Search size={15} className="text-muted-foreground" />
-                        <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search transactions · تلاش" className="flex-1 bg-transparent text-sm outline-none" />
+                        <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search transactions..." className="flex-1 bg-transparent text-sm outline-none" />
                       </div>
                       <button type="button" onClick={() => { setShowSearch(false); setSearch(""); }} className="p-2 rounded-lg bg-card border border-border"><X size={16} /></button>
                     </div>
                   )}
+
                   {nav === "trans" && (
                     <>
-                      <div className="grid grid-cols-3 gap-2 my-2 px-2">
+                      <div className="grid grid-cols-3 gap-2 my-2 px-2.5">
                         <div className="bg-card rounded-xl border border-border p-2 text-center">
-                          <p className="text-[10px] font-semibold uppercase text-muted-foreground">Income</p>
-                          <p className="text-sm font-bold" style={{ color: BLUE }}>{formatRs(displayIncome)}</p>
+                          <p className="text-[10px] font-bold uppercase text-muted-foreground">Income</p>
+                          <p className="text-sm font-extrabold" style={{ color: BLUE }}>{formatRs(dispInc)}</p>
                         </div>
                         <div className="bg-card rounded-xl border border-border p-2 text-center">
-                          <p className="text-[10px] font-semibold uppercase text-muted-foreground">Expenses</p>
-                          <p className="text-sm font-bold" style={{ color: CORAL }}>{formatRs(displayExpense)}</p>
+                          <p className="text-[10px] font-bold uppercase text-muted-foreground">Expenses</p>
+                          <p className="text-sm font-extrabold" style={{ color: CORAL }}>{formatRs(dispExp)}</p>
                         </div>
                         <div className="bg-card rounded-xl border border-border p-2 text-center">
-                          <p className="text-[10px] font-semibold uppercase text-muted-foreground">Total</p>
-                          <p className="text-sm font-bold" style={{ color: totalWithCarry >= 0 ? BLUE : CORAL }}>{formatRs(totalWithCarry)}</p>
+                          <p className="text-[10px] font-bold uppercase text-muted-foreground">Total</p>
+                          <p className="text-sm font-extrabold" style={{ color: dispTotal >= 0 ? BLUE : CORAL }}>{formatRs(dispTotal)}</p>
                         </div>
                       </div>
                       <MMTopTabs value={topTab} onChange={setTopTab} />
@@ -1239,50 +1531,86 @@ jobs:
                 </div>
 
                 <div className="pt-2">
-                  {nav === "trans" && (
-                    <MMDailyLedger
-                      transactions={dailyTransactions}
-                      onEdit={handleEdit}
-                      hasMore={weekFilter ? false : hasMore}
-                      loadingMore={loadingMore}
-                      onLoadMore={loadMore}
-                      search={search}
-                      filter={filter}
-                    />
+                  {loading && transactions.length === 0 ? (
+                    <div className="flex items-center justify-center h-48 text-xs text-muted-foreground">Loading...</div>
+                  ) : (
+                    <>
+                      {nav === "trans" && topTab === "daily" && (
+                        <MMDailyLedger
+                          transactions={transactions}
+                          onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }}
+                          search={search}
+                          filter={filter}
+                        />
+                      )}
+                      {nav === "trans" && topTab === "calendar" && (
+                        <MMCalendarView
+                          transactions={transactions}
+                          year={year}
+                          month={month}
+                          onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }}
+                        />
+                      )}
+                      {nav === "trans" && topTab === "monthly" && (
+                        <MMMonthlyView
+                          transactions={yearTransactions}
+                          year={year}
+                          setAnchorDate={setAnchorDate}
+                          onOpenMonth={() => { setRangeType("monthly"); setTopTab("daily"); }}
+                        />
+                      )}
+                      {nav === "trans" && topTab === "total" && (
+                        <MMTotalView
+                          income={summary.income}
+                          expense={summary.expense}
+                          carryOver={carryOver}
+                          carryOverOn={carryOverOn}
+                          onToggleCarryOver={handleToggleCarryOver}
+                          accounts={accounts}
+                          balances={balances}
+                        />
+                      )}
+                      {nav === "trans" && topTab === "note" && <MMNoteView />}
+
+                      {nav === "stats" && (
+                        <MMStatsView
+                          incomeData={incomeCategories}
+                          expenseData={expenseCategories}
+                          incomeTotal={summary.income}
+                          expenseTotal={summary.expense}
+                        />
+                      )}
+                      {nav === "accounts" && (
+                        <MMAccountsView
+                          accounts={accounts}
+                          balances={balances}
+                          transactions={yearTransactions}
+                          onReload={reloadAll}
+                        />
+                      )}
+                      {nav === "more" && (
+                        <MMMoreView
+                          onAction={onMoreAction}
+                          carryOverOn={carryOverOn}
+                          onToggleCarryOver={handleToggleCarryOver}
+                        />
+                      )}
+                    </>
                   )}
-                  {nav === "stats" && (
-                    <MMStatsView
-                      incomeData={incomeCategoryData}
-                      expenseData={categoryData}
-                      incomeTotal={monthSummary.income}
-                      expenseTotal={monthSummary.expense}
-                    />
-                  )}
-                  {nav === "accounts" && (
-                    <MMAccountsView
-                      accounts={accounts}
-                      balances={balances}
-                      onOpenAccount={(acc) => setSelectedAccount(acc)}
-                    />
-                  )}
-                  {nav === "more" && <MMMoreView onAction={onMoreAction} />}
                 </div>
 
                 <div className="fixed left-4 bottom-20 z-30 flex flex-col gap-2">
-                  <button type="button" onClick={() => setFilter((f) => (f ? null : { type: "expense" }))} className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shadow" title="Filter Expense">
+                  <button type="button" onClick={() => setFilter((f) => (f?.type === "expense" ? null : { type: "expense" }))} className={`w-10 h-10 rounded-full border flex items-center justify-center shadow ${filter?.type === "expense" ? "bg-red-600 text-white border-red-600" : "bg-card border-border"}`} title="Expense Filter">
                     <SlidersHorizontal size={17} />
                   </button>
-                  <button type="button" onClick={() => { setNav("trans"); setShowSearch((s) => !s); }} className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shadow" title="Search">
+                  <button type="button" onClick={() => { setNav("trans"); setTopTab("daily"); setShowSearch((s) => !s); }} className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shadow" title="Search">
                     <Search size={17} />
-                  </button>
-                  <button type="button" onClick={() => setFilter((f) => (f ? null : { type: "income" }))} className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shadow" title="Filter Income">
-                    <Star size={17} />
                   </button>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => { setEditTx(null); setPrefillTx(null); setShowAdd(true); }}
+                  onClick={() => { setEditTx(null); setShowAdd(true); }}
                   className="fixed right-4 bottom-20 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center shadow-xl"
                   style={{ background: CORAL }}
                   title="Add Transaction"
@@ -1290,16 +1618,14 @@ jobs:
                   <Plus size={26} />
                 </button>
 
-                <MMBottomNav value={nav} onChange={(v) => { setNav(v); setSelectedAccount(null); }} />
+                <MMBottomNav value={nav} onChange={(v) => setNav(v)} />
 
                 <AddTransactionSheet
-                  key={settingsKey}
                   open={showAdd}
                   onOpenChange={setShowAdd}
                   accounts={accounts}
-                  onSaved={onSaved}
+                  onSaved={reloadAll}
                   editTx={editTx}
-                  prefillTx={prefillTx}
                 />
               </div>
             );
@@ -1344,7 +1670,7 @@ jobs:
                   added.push({
                     id: 'mm_acc_' + Date.now() + '_' + idx + '_' + j,
                     name: n,
-                    group_name: 'General',
+                    group_name: n.toLowerCase().includes('cash') ? 'Cash' : 'Accounts',
                     starting_balance: 0,
                     sort_order: seen.size
                   });
