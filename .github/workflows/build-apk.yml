@@ -1,4 +1,4 @@
-name: Build Android APK
+Name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + realbyte moneymanager + xls/xlsx + indexeddb + drive patches
+      - name: Extract project zip and apply offline + realbyte moneymanager + local json/sqlite/xlsx + indexeddb patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
@@ -713,7 +713,7 @@ jobs:
           import React from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
-          import { exportBackupXlsx } from "@/lib/driveSync";
+          import { exportBackupJson } from "@/lib/driveSync";
 
           export default function MMTotalView({
             income = 0,
@@ -803,10 +803,10 @@ jobs:
 
                 <button
                   type="button"
-                  onClick={() => exportBackupXlsx()}
+                  onClick={() => exportBackupJson()}
                   className="w-full py-3 rounded-xl border border-border bg-card text-sm font-bold text-slate-800 shadow-sm"
                 >
-                  Export data to Excel
+                  Save Local Backup (.json)
                 </button>
               </div>
             );
@@ -1164,7 +1164,7 @@ jobs:
 
               accounts.forEach((acc) => {
                 const g = acc.group_name || "JAWAD AHMAD";
-                const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
+                const bal = Number(balances[acc.name] ?? a.starting_balance) || 0;
                 if (g === "Loan" || g === "Overdrafts" || bal < 0) {
                   lSum += Math.abs(bal);
                 } else {
@@ -2007,7 +2007,7 @@ jobs:
                   <span className="text-xs font-extrabold">{carryOverOn ? "ON" : "OFF"}</span>
                 </button>
                 <button type="button" onClick={() => onAction && onAction("backup")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
-                  Backup / Excel / Google Drive
+                  Local Backup / Restore / Excel
                 </button>
                 <button type="button" onClick={() => onAction && onAction("accounts")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   Accounts & Balances
@@ -2728,8 +2728,12 @@ jobs:
 
             const onMoreAction = (key) => {
               if (key === "backup") {
-                const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Backup / Drive"));
-                btn?.click();
+                if (typeof window.__jlcOpenBackup === "function") {
+                  window.__jlcOpenBackup();
+                } else {
+                  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Backup / Drive"));
+                  btn?.click();
+                }
               } else if (key === "accounts") {
                 setNav("accounts");
               }
@@ -2935,26 +2939,24 @@ jobs:
           cat > src/lib/driveSync.js <<'EOF'
           import * as XLSX from 'xlsx';
 
-          const WEBHOOK_KEY = 'jlc_drive_webhook_url';
-
           const JSON_FIELDS = new Set([
             'color_quantities', 'color_limits', 'color_bg_colors',
             'color_text_colors', 'color_steps', 'custom_colors',
             'removed_colors', 'scan_profile', 'color_markers', 'color_signatures'
           ]);
 
-          export function getDriveWebhookUrl() {
-            try {
-              return localStorage.getItem(WEBHOOK_KEY) || '';
-            } catch {
-              return '';
-            }
-          }
-
-          export function setDriveWebhookUrl(url) {
-            try {
-              localStorage.setItem(WEBHOOK_KEY, (url || '').trim());
-            } catch {}
+          function triggerDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 2500);
           }
 
           function decodeXmlText(str) {
@@ -3032,6 +3034,126 @@ jobs:
             reader.readAsArrayBuffer(file);
           }
 
+          function parseSqlInsertValues(sqlText, tableName) {
+            const rows = [];
+            const re = new RegExp(`INSERT\\s+INTO\\s+["'\`\\[]?${tableName}["'\`\\]]?\\s*(?:\\(([^)]+)\\))?\\s*VALUES\\s*\\(([^;]+?)\\)\\s*;`, 'gi');
+            let m;
+            while ((m = re.exec(sqlText)) !== null) {
+              const cols = m[1] ? m[1].split(',').map((c) => c.replace(/["'`\[\]\s]/g, '')) : null;
+              const valsRaw = m[2];
+              const vals = [];
+              let cur = '';
+              let inStr = false;
+              for (let i = 0; i < valsRaw.length; i++) {
+                const ch = valsRaw[i];
+                if (ch === "'" && valsRaw[i + 1] === "'") {
+                  cur += "'";
+                  i++;
+                } else if (ch === "'") {
+                  inStr = !inStr;
+                } else if (ch === ',' && !inStr) {
+                  vals.push(cur.trim());
+                  cur = '';
+                } else {
+                  cur += ch;
+                }
+              }
+              vals.push(cur.trim());
+              const obj = {};
+              vals.forEach((v, idx) => {
+                const k = cols?.[idx] || `col_${idx}`;
+                obj[k] = v === 'NULL' ? '' : v;
+              });
+              rows.push(obj);
+            }
+            return rows;
+          }
+
+          function convertRealbyteDumpToEntities(rawObjOrText) {
+            let inoutcome = [];
+            let zcategory = [];
+            let assets = [];
+
+            if (typeof rawObjOrText === 'string') {
+              inoutcome = parseSqlInsertValues(rawObjOrText, 'INOUTCOME');
+              zcategory = parseSqlInsertValues(rawObjOrText, 'ZCATEGORY');
+              assets = parseSqlInsertValues(rawObjOrText, 'ASSETS');
+            } else if (rawObjOrText && typeof rawObjOrText === 'object') {
+              inoutcome = rawObjOrText.INOUTCOME || rawObjOrText.inoutcome || [];
+              zcategory = rawObjOrText.ZCATEGORY || rawObjOrText.zcategory || [];
+              assets = rawObjOrText.ASSETS || rawObjOrText.assets || [];
+            }
+
+            if (!inoutcome.length && !assets.length) return null;
+
+            const catMap = {};
+            zcategory.forEach((c) => {
+              const id = String(c.Z_PK || c.ID || c.id || '');
+              const name = String(c.ZNAME || c.NAME || c.name || '').trim();
+              if (id && name) catMap[id] = name;
+            });
+
+            const accMap = {};
+            const mmAccounts = [];
+            assets.forEach((a, idx) => {
+              const id = String(a.Z_PK || a.ID || a.id || idx + 1);
+              const name = String(a.ZNAME || a.NIC_NAME || a.NAME || a.name || `Account ${idx + 1}`).trim();
+              accMap[id] = name;
+              mmAccounts.push({
+                id: 'rb_acc_' + id,
+                name,
+                group_name: String(a.ZGROUP || a.GROUP_NAME || 'JAWAD AHMAD').trim() || 'JAWAD AHMAD',
+                role: 'asset',
+                starting_balance: Number(a.ZINIT_MONEY || a.INIT_MONEY || 0) || 0,
+                sort_order: idx + 1
+              });
+            });
+
+            const mmTransactions = inoutcome.map((r, idx) => {
+              const rawType = String(r.ZDO_TYPE ?? r.DO_TYPE ?? r.type ?? '1');
+              let type = 'expense';
+              if (rawType === '0' || rawType === 'income') type = 'income';
+              else if (rawType === '2' || rawType === '3' || rawType === 'transfer') type = 'transfer';
+
+              const amt = Math.abs(Number(r.ZMONEY ?? r.MONEY ?? r.amount ?? 0) || 0);
+              const catId = String(r.ZCATEGORY ?? r.CATEGORY_UID ?? r.category ?? '');
+              const catName = catMap[catId] || String(r.ZCATEGORY_NAME || r.category_name || catId || (type === 'income' ? 'Profit' : 'Other\'s'));
+
+              const fromId = String(r.ZASSET ?? r.ASSET_UID ?? r.from_account_name ?? '');
+              const toId = String(r.ZTO_ASSET ?? r.TO_ASSET_UID ?? r.to_account_name ?? '');
+              const fromName = accMap[fromId] || fromId || (mmAccounts[0]?.name || 'JAWAD AHMAD');
+              const toName = accMap[toId] || toId || (mmAccounts[1]?.name || mmAccounts[0]?.name || 'ALBURAQ');
+
+              let dt = r.ZDATE || r.WDATE || r.date || '';
+              if (/^\d{10,13}$/.test(String(dt))) {
+                const ms = String(dt).length === 10 ? Number(dt) * 1000 : Number(dt);
+                dt = new Date(ms).toISOString();
+              } else if (dt && !isNaN(new Date(dt).getTime())) {
+                dt = new Date(dt).toISOString();
+              } else {
+                dt = new Date().toISOString();
+              }
+
+              return {
+                id: 'rb_tx_' + (r.Z_PK || r.ID || idx),
+                type,
+                amount: amt,
+                category: type === 'transfer' ? '' : catName,
+                subcategory: String(r.ZSUBCATEGORY_NAME || r.subcategory || ''),
+                from_account_name: type === 'income' ? '' : fromName,
+                to_account_name: type === 'expense' ? '' : toName,
+                note: String(r.ZCONTENT || r.CONTENT || r.note || ''),
+                detail: String(r.ZMEMO || r.MEMO || r.detail || ''),
+                date: dt
+              };
+            });
+
+            return {
+              MMTransaction: mmTransactions,
+              MMAccount: mmAccounts
+            };
+          }
+
           async function syncAccountsFromTransactions(txRows, accountRows) {
             if (!window.__jlcStorage) return;
             const existing = await window.__jlcStorage.getEntityRows('MMAccount');
@@ -3094,17 +3216,67 @@ jobs:
           }
 
           export async function applyAllData(entitiesObj) {
-            if (!entitiesObj || typeof entitiesObj !== 'object') return;
+            if (!entitiesObj || typeof entitiesObj !== 'object') return {};
+            const summary = {};
             for (const [name, rows] of Object.entries(entitiesObj)) {
               if (Array.isArray(rows) && window.__jlcStorage) {
                 await window.__jlcStorage.setEntityRows(name, rows);
+                summary[name] = rows.length;
               }
             }
             const txSource = entitiesObj.Transactions || entitiesObj.MMTransaction || entitiesObj.Hisab;
             if (Array.isArray(txSource) && window.__jlcStorage) {
               await window.__jlcStorage.setEntityRows('MMTransaction', txSource);
+              summary.MMTransaction = txSource.length;
               await syncAccountsFromTransactions(txSource, entitiesObj.Accounts || entitiesObj.MMAccount);
+              const savedAccs = await window.__jlcStorage.getEntityRows('MMAccount');
+              summary.MMAccount = savedAccs.length;
             }
+            return summary;
+          }
+
+          export async function exportBackupJson() {
+            const payload = {
+              app: 'JawadLaceCenter-Hisab',
+              version: 1,
+              exportedAt: new Date().toISOString(),
+              entities: await collectAllData()
+            };
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const filename = `hisab-local-backup-${dateStr}.json`;
+            const jsonStr = JSON.stringify(payload, null, 2);
+            const blob = new Blob([jsonStr], { type: 'application/json' });
+            triggerDownload(blob, filename);
+            return { filename, jsonStr };
+          }
+
+          export async function exportBackupXlsx() {
+            const wb = XLSX.utils.book_new();
+            const names = window.__jlcStorage
+              ? await window.__jlcStorage.getAllEntityNames()
+              : ['Orders', 'Stock', 'Khata', 'Hisab', 'MMTransaction', 'MMAccount'];
+            for (const sheet of names) {
+              const rows = window.__jlcStorage
+                ? await window.__jlcStorage.getEntityRows(sheet)
+                : [];
+              const flat = Array.isArray(rows) && rows.length ? rows.map((row) => {
+                const out = {};
+                Object.entries(row || {}).forEach(([k, v]) => {
+                  out[k] = (v !== null && typeof v === 'object') ? JSON.stringify(v) : (v ?? '');
+                });
+                return out;
+              }) : [{}];
+              const ws = XLSX.utils.json_to_sheet(flat);
+              XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
+            }
+            const dateStr = new Date().toISOString().slice(0, 10);
+            const filename = `jawad-lace-backup-${dateStr}.xlsx`;
+            const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+            const blob = new Blob([wbout], {
+              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            });
+            triggerDownload(blob, filename);
+            return filename;
           }
 
           function normalizeImportedRow(row) {
@@ -3121,132 +3293,60 @@ jobs:
             return out;
           }
 
-          function serializeExportRow(row) {
-            const out = {};
-            Object.entries(row || {}).forEach(([k, v]) => {
-              if (v !== null && typeof v === 'object') {
-                out[k] = JSON.stringify(v);
-              } else {
-                out[k] = v ?? '';
-              }
-            });
-            return out;
-          }
-
-          export async function exportBackupXlsx() {
-            const wb = XLSX.utils.book_new();
-            const names = window.__jlcStorage
-              ? await window.__jlcStorage.getAllEntityNames()
-              : ['Orders', 'Stock', 'Khata', 'Hisab', 'MMTransaction', 'MMAccount'];
-            for (const sheet of names) {
-              const rows = window.__jlcStorage
-                ? await window.__jlcStorage.getEntityRows(sheet)
-                : [];
-              const flat = Array.isArray(rows) && rows.length ? rows.map(serializeExportRow) : [{}];
-              const ws = XLSX.utils.json_to_sheet(flat);
-              XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
-            }
-            const dateStr = new Date().toISOString().slice(0, 10);
-            const filename = `jawad-lace-backup-${dateStr}.xlsx`;
-            const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-            const blob = new Blob([wbout], {
-              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(() => {
-              document.body.removeChild(a);
-              URL.revokeObjectURL(url);
-            }, 1000);
-            return filename;
-          }
-
-          export async function importBackupXlsx(file) {
+          export async function importBackupFile(file) {
             if (!file) throw new Error('Koi file select nahi hui.');
             const buf = await readFileBuffer(file);
             const bytes = new Uint8Array(buf);
-            const head = String.fromCharCode.apply(null, bytes.slice(0, 80)).trim();
-            const summary = {};
-            let parsedSheets = {};
+            const fullText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+            const trimmed = fullText.trim();
 
-            if (head.startsWith('<?xml') || head.includes('<Workbook') || head.toLowerCase().includes('<html')) {
-              const fullText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-              parsedSheets = parseSpreadsheetXmlText(fullText);
-              for (const [sheetName, rawRows] of Object.entries(parsedSheets)) {
-                const rows = (rawRows || []).map(normalizeImportedRow);
-                if (window.__jlcStorage) {
-                  await window.__jlcStorage.setEntityRows(sheetName, rows);
-                }
-                summary[sheetName] = rows.length;
-              }
+            if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+              const parsed = JSON.parse(trimmed);
+              const rbConverted = convertRealbyteDumpToEntities(parsed);
+              if (rbConverted) return await applyAllData(rbConverted);
+              if (parsed && parsed.entities) return await applyAllData(parsed.entities);
+              if (Array.isArray(parsed)) return await applyAllData({ MMTransaction: parsed });
+              return await applyAllData(parsed);
+            }
+
+            if (trimmed.includes('INOUTCOME') || trimmed.includes('INSERT INTO')) {
+              const rbConverted = convertRealbyteDumpToEntities(trimmed);
+              if (rbConverted) return await applyAllData(rbConverted);
+            }
+
+            let parsedSheets = {};
+            if (trimmed.startsWith('<?xml') || trimmed.includes('<Workbook') || trimmed.toLowerCase().includes('<html')) {
+              parsedSheets = parseSpreadsheetXmlText(trimmed);
             } else {
               const wb = XLSX.read(bytes, { type: 'array' });
               for (const sheetName of wb.SheetNames) {
                 const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
-                const rows = rawRows.map(normalizeImportedRow);
-                parsedSheets[sheetName] = rows;
-                if (window.__jlcStorage) {
-                  await window.__jlcStorage.setEntityRows(sheetName, rows);
-                }
-                summary[sheetName] = rows.length;
+                parsedSheets[sheetName] = rawRows.map(normalizeImportedRow);
               }
             }
 
-            const txRows = parsedSheets.Transactions || parsedSheets.MMTransaction || parsedSheets.Hisab;
-            const accRows = parsedSheets.Accounts || parsedSheets.MMAccount;
-            if (Array.isArray(txRows) && window.__jlcStorage) {
-              await window.__jlcStorage.setEntityRows('MMTransaction', txRows);
-              summary.MMTransaction = txRows.length;
+            const rbFromSheets = convertRealbyteDumpToEntities(parsedSheets);
+            if (rbFromSheets) {
+              return await applyAllData(rbFromSheets);
             }
-            if (Array.isArray(txRows) || Array.isArray(accRows)) {
-              await syncAccountsFromTransactions(txRows, accRows);
-              const savedAccs = await window.__jlcStorage.getEntityRows('MMAccount');
-              summary.MMAccount = savedAccs.length;
-            }
-            return summary;
+
+            return await applyAllData(parsedSheets);
           }
 
-          export async function pushToDrive() {
-            const url = getDriveWebhookUrl();
-            if (!url) throw new Error('Pehle Google Drive URL save karo.');
-            const payload = {
-              updatedAt: new Date().toISOString(),
-              entities: await collectAllData()
-            };
-            const res = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify(payload)
-            });
-            if (!res.ok) throw new Error('Drive upload failed: ' + res.status);
-            return await res.text();
-          }
-
-          export async function pullFromDrive() {
-            const url = getDriveWebhookUrl();
-            if (!url) throw new Error('Pehle Google Drive URL save karo.');
-            const res = await fetch(url, { method: 'GET' });
-            if (!res.ok) throw new Error('Drive download failed: ' + res.status);
-            const json = await res.json();
-            if (json && json.entities) {
-              await applyAllData(json.entities);
-            } else if (json && json.data) {
-              for (const [k, v] of Object.entries(json.data)) {
-                if (k.startsWith('jlc_entity_') && window.__jlcStorage) {
-                  try {
-                    const parsed = typeof v === 'string' ? JSON.parse(v) : v;
-                    if (Array.isArray(parsed)) {
-                      await window.__jlcStorage.setEntityRows(k.slice('jlc_entity_'.length), parsed);
-                    }
-                  } catch {}
-                }
-              }
+          export async function importRawTextBackup(rawText) {
+            const trimmed = String(rawText || '').trim();
+            if (!trimmed) throw new Error('Data khali hai.');
+            if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+              const parsed = JSON.parse(trimmed);
+              const rbConverted = convertRealbyteDumpToEntities(parsed);
+              if (rbConverted) return await applyAllData(rbConverted);
+              if (parsed && parsed.entities) return await applyAllData(parsed.entities);
+              if (Array.isArray(parsed)) return await applyAllData({ MMTransaction: parsed });
+              return await applyAllData(parsed);
             }
-            return json;
+            const rbConverted = convertRealbyteDumpToEntities(trimmed);
+            if (rbConverted) return await applyAllData(rbConverted);
+            throw new Error('Is text mein valid JSON ya Money Manager INOUTCOME data nahi mila.');
           }
           EOF
 
@@ -3254,55 +3354,52 @@ jobs:
           import React, { useRef, useState, useEffect } from 'react';
           import MoneyManager from '@/pages/MoneyManager';
           import {
-            getDriveWebhookUrl,
-            setDriveWebhookUrl,
-            pushToDrive,
-            pullFromDrive,
+            exportBackupJson,
             exportBackupXlsx,
-            importBackupXlsx
+            importBackupFile,
+            importRawTextBackup
           } from '@/lib/driveSync';
 
           export default function BackupModal() {
             const fileRef = useRef(null);
             const [open, setOpen] = useState(false);
             const [mmOpen, setMmOpen] = useState(false);
-            const [url, setUrl] = useState('');
+            const [pasteText, setPasteText] = useState('');
+            const [showPaste, setShowPaste] = useState(false);
             const [status, setStatus] = useState('');
             const [busy, setBusy] = useState(false);
 
             useEffect(() => {
-              setUrl(getDriveWebhookUrl());
+              window.__jlcOpenBackup = () => setOpen(true);
+              return () => { delete window.__jlcOpenBackup; };
             }, []);
 
-            const handleSaveUrl = () => {
-              setDriveWebhookUrl(url);
-              setStatus('Drive URL save ho gaya.');
-            };
-
-            const handleUpload = async () => {
+            const handleJsonExport = async () => {
               setBusy(true);
               setStatus('');
               try {
-                setDriveWebhookUrl(url);
-                await pushToDrive();
-                setStatus('Data Google Drive mein upload ho gaya!');
-              } catch (e) {
-                setStatus('Upload error: ' + e.message);
+                const { filename, jsonStr } = await exportBackupJson();
+                try {
+                  if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(jsonStr);
+                  }
+                } catch {}
+                setStatus('Local JSON backup ban gaya: ' + filename + ' (Downloads folder check karein)');
+              } catch (err) {
+                setStatus('Backup error: ' + err.message);
               } finally {
                 setBusy(false);
               }
             };
 
-            const handleDownload = async () => {
+            const handleXlsxExport = async () => {
               setBusy(true);
               setStatus('');
               try {
-                setDriveWebhookUrl(url);
-                await pullFromDrive();
-                setStatus('Data Drive se load ho gaya! Page reload ho raha hai...');
-                setTimeout(() => window.location.reload(), 800);
-              } catch (e) {
-                setStatus('Download error: ' + e.message);
+                const fname = await exportBackupXlsx();
+                setStatus('Excel file download shuru: ' + fname);
+              } catch (err) {
+                setStatus('Export error: ' + err.message);
               } finally {
                 setBusy(false);
               }
@@ -3314,8 +3411,8 @@ jobs:
               setBusy(true);
               setStatus('File import ho rahi hai...');
               try {
-                const summary = await importBackupXlsx(file);
-                setStatus('Import ho gaya: ' + JSON.stringify(summary) + ' — Reloading...');
+                const summary = await importBackupFile(file);
+                setStatus('Import mukammal: ' + JSON.stringify(summary) + ' — Reloading...');
                 setTimeout(() => window.location.reload(), 900);
               } catch (err) {
                 setStatus('Import error: ' + (err?.message || String(err)));
@@ -3325,14 +3422,15 @@ jobs:
               }
             };
 
-            const handleFileExport = async () => {
+            const handlePasteImport = async () => {
               setBusy(true);
-              setStatus('');
+              setStatus('Data import ho raha hai...');
               try {
-                const fname = await exportBackupXlsx();
-                setStatus('Backup download shuru ho gayi: ' + fname + ' (Downloads check karo)');
+                const summary = await importRawTextBackup(pasteText);
+                setStatus('Data load ho gaya: ' + JSON.stringify(summary) + ' — Reloading...');
+                setTimeout(() => window.location.reload(), 900);
               } catch (err) {
-                setStatus('Export error: ' + err.message);
+                setStatus('Import error: ' + (err?.message || String(err)));
               } finally {
                 setBusy(false);
               }
@@ -3358,7 +3456,7 @@ jobs:
                     boxShadow: '0 4px 12px rgba(0,0,0,0.25)'
                   }}
                 >
-                  Backup / Drive
+                  Local Backup
                 </button>
 
                 {mmOpen && (
@@ -3410,72 +3508,90 @@ jobs:
                     style={{
                       position: 'fixed',
                       inset: 0,
-                      zIndex: 10000,
-                      background: 'rgba(0,0,0,0.55)',
+                      zIndex: 10005,
+                      background: 'rgba(0,0,0,0.6)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       padding: 16
                     }}
                   >
-                    <div style={{ background: '#fff', borderRadius: 12, padding: 16, width: '100%', maxWidth: 420 }}>
+                    <div style={{ background: '#fff', borderRadius: 12, padding: 16, width: '100%', maxWidth: 420, maxHeight: '90vh', overflowY: 'auto' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong style={{ fontSize: 16 }}>Backup, Excel & Google Drive</strong>
-                        <button type="button" onClick={() => setOpen(false)} style={{ padding: '4px 10px' }}>X</button>
+                        <strong style={{ fontSize: 16 }}>Local Backup & Restore</strong>
+                        <button type="button" onClick={() => setOpen(false)} style={{ padding: '4px 10px', fontWeight: 700 }}>X</button>
                       </div>
 
-                      <div style={{ marginTop: 10 }}>
+                      {!mmOpen && (
+                        <div style={{ marginTop: 10 }}>
+                          <button
+                            type="button"
+                            onClick={() => { setOpen(false); setMmOpen(true); }}
+                            style={{ width: '100%', padding: '10px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600 }}
+                          >
+                            Money Manager Page Kholo
+                          </button>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
                         <button
                           type="button"
-                          onClick={() => { setOpen(false); setMmOpen(true); }}
-                          style={{ width: '100%', padding: '10px', background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600 }}
+                          disabled={busy}
+                          onClick={handleJsonExport}
+                          style={{ width: '100%', padding: '11px', background: '#059669', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 700 }}
                         >
-                          Money Manager Page Kholo
+                          1. Save Local Backup (.json)
                         </button>
-                      </div>
 
-                      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => fileRef.current?.click()}
-                          style={{ flex: 1, padding: '10px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8 }}
+                          style={{ width: '100%', padding: '11px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 700 }}
                         >
-                          Import Backup (.xls/.xlsx)
+                          2. Restore / Import File (.json / .xls / .xlsx / .sql)
                         </button>
+
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={handleFileExport}
-                          style={{ flex: 1, padding: '10px', background: '#059669', color: '#fff', border: 'none', borderRadius: 8 }}
+                          onClick={handleXlsxExport}
+                          style={{ width: '100%', padding: '10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600 }}
                         >
-                          Export Excel (.xlsx)
+                          3. Export Excel (.xlsx)
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowPaste((v) => !v)}
+                          style={{ width: '100%', padding: '9px', background: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: 8, fontWeight: 600, fontSize: 13 }}
+                        >
+                          {showPaste ? 'Paste Box Band Karein' : '4. Paste Money Manager Data (SQL / JSON)'}
+                        </button>
+
                         <input ref={fileRef} type="file" accept="*/*" hidden onChange={handleFileImport} />
                       </div>
 
-                      <div style={{ marginTop: 14 }}>
-                        <label style={{ fontSize: 12, fontWeight: 600 }}>Google Apps Script Web App URL:</label>
-                        <input
-                          type="text"
-                          placeholder="https://script.google.com/macros/s/.../exec"
-                          value={url}
-                          onChange={(e) => setUrl(e.target.value)}
-                          style={{ width: '100%', padding: 8, marginTop: 4, border: '1px solid #cbd5e1', borderRadius: 8 }}
-                        />
-                      </div>
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-                        <button type="button" disabled={busy} onClick={handleSaveUrl} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1' }}>
-                          Save URL
-                        </button>
-                        <button type="button" disabled={busy} onClick={handleUpload} style={{ padding: '8px 12px', borderRadius: 8, background: '#0f172a', color: '#fff', border: 'none' }}>
-                          Drive Mein Save Karo
-                        </button>
-                        <button type="button" disabled={busy} onClick={handleDownload} style={{ padding: '8px 12px', borderRadius: 8, background: '#475569', color: '#fff', border: 'none' }}>
-                          Drive Se Load Karo
-                        </button>
-                      </div>
+                      {showPaste && (
+                        <div style={{ marginTop: 10 }}>
+                          <textarea
+                            rows={5}
+                            value={pasteText}
+                            onChange={(e) => setPasteText(e.target.value)}
+                            placeholder="Yahan Money Manager ka JSON ya INOUTCOME SQL data paste karein..."
+                            style={{ width: '100%', padding: 8, border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 12 }}
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !pasteText.trim()}
+                            onClick={handlePasteImport}
+                            style={{ width: '100%', marginTop: 6, padding: '9px', background: '#d97706', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 700 }}
+                          >
+                            Paste Data Import Karein
+                          </button>
+                        </div>
+                      )}
 
                       {status && (
                         <p style={{ marginTop: 10, fontSize: 13, background: '#f1f5f9', padding: 8, borderRadius: 6 }}>
