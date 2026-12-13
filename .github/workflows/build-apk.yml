@@ -3791,18 +3791,25 @@ jobs:
           const manifestPath = "android/app/src/main/AndroidManifest.xml";
           if (fs.existsSync(manifestPath)) {
             let xml = fs.readFileSync(manifestPath, "utf8");
-            const perms = [
-              "android.permission.READ_EXTERNAL_STORAGE",
-              "android.permission.WRITE_EXTERNAL_STORAGE",
-              "android.permission.READ_MEDIA_IMAGES",
-              "android.permission.READ_MEDIA_AUDIO",
-              "android.permission.READ_MEDIA_VIDEO"
+            if (!xml.includes("xmlns:android=")) {
+              xml = xml.replace("<manifest", "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"");
+            }
+            if (!xml.includes("xmlns:tools=")) {
+              xml = xml.replace("<manifest", "<manifest xmlns:tools=\"http://schemas.android.com/tools\"");
+            }
+            const entries = [
+              "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+              "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_AUDIO\" />",
+              "<uses-permission android:name=\"android.permission.READ_MEDIA_VIDEO\" />"
             ];
-            for (const p of perms) {
-              if (!xml.includes(p)) {
-                xml = xml.replace("<manifest ", `<manifest xmlns:android="http://schemas.android.com/apk/res/android" `);
-                xml = xml.replace("<application", `<uses-permission android:name="${p}" />\n    <application`);
-              }
+            const toAdd = entries.filter((line) => {
+              const permName = line.match(/android:name="([^"]+)"/)?.[1];
+              return permName && !xml.includes(permName);
+            });
+            if (toAdd.length > 0) {
+              xml = xml.replace("<application", toAdd.join("\n    ") + "\n    <application");
             }
             fs.writeFileSync(manifestPath, xml, "utf8");
           }
