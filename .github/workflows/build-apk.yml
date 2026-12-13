@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - new-branch
 
 jobs:
   build:
@@ -13,15 +14,39 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Extract project zip and apply offline + realbyte moneymanager + local json/sqlite/xlsx + indexeddb patches
+      - name: Check zip contents and apply Realbyte API + offline + backup patches
         run: |
           if [ -f "jawadlacecenter.zip" ]; then
             unzip -o jawadlacecenter.zip
+          else
+            echo "Warning: jawadlacecenter.zip not found in repo root"
           fi
           rm -rf dist
-          mkdir -p src/lib src/components/mm src/api src/pages
 
-          cat > src/lib/mmCategories.js <<'EOF'
+          node <<'NODESCRIPT'
+          const fs = require("fs");
+          const path = require("path");
+
+          function writeFile(relPath, content) {
+            const full = path.join(process.cwd(), relPath);
+            fs.mkdirSync(path.dirname(full), { recursive: true });
+            fs.writeFileSync(full, content.trimStart(), "utf8");
+          }
+
+          function existsInProject(relPath) {
+            return fs.existsSync(path.join(process.cwd(), relPath));
+          }
+
+          console.log("Checking zip/repo structure...");
+          console.log("Has src/pages/MoneyManager.jsx:", existsInProject("src/pages/MoneyManager.jsx"));
+          console.log("Has src/components/mm:", existsInProject("src/components/mm"));
+
+          writeFile("src/lib/mmTheme.js", `
+          export const CORAL = "#EF4444";
+          export const BLUE = "#2563EB";
+          `);
+
+          writeFile("src/lib/mmCategories.js", `
           export const CORAL = "#EF4444";
           export const BLUE = "#2563EB";
 
@@ -56,14 +81,50 @@ jobs:
             { category: "Gifts", subcategories: [], savings: "0" },
             { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" }
           ];
-          EOF
+          `);
 
-          cat > src/lib/mmTheme.js <<'EOF'
-          export const CORAL = "#EF4444";
-          export const BLUE = "#2563EB";
-          EOF
+          writeFile("src/lib/mmDateRange.js", `
+          export function computeRange(rangeType, anchorDate, customStart, customEnd, monthStartDay = 1) {
+            const d = new Date(anchorDate || Date.now());
+            if (rangeType === "period" && customStart && customEnd) {
+              return { start: new Date(customStart), end: new Date(customEnd) };
+            }
+            if (rangeType === "annually") {
+              return { start: new Date(d.getFullYear(), 0, 1), end: new Date(d.getFullYear() + 1, 0, 1) };
+            }
+            if (rangeType === "weekly") {
+              const diff = d.getDate() - d.getDay();
+              return {
+                start: new Date(d.getFullYear(), d.getMonth(), diff),
+                end: new Date(d.getFullYear(), d.getMonth(), diff + 7)
+              };
+            }
+            const startDay = Math.max(1, Math.min(28, Number(monthStartDay) || 1));
+            return {
+              start: new Date(d.getFullYear(), d.getMonth(), startDay),
+              end: new Date(d.getFullYear(), d.getMonth() + 1, startDay)
+            };
+          }
+          `);
 
-          cat > src/lib/mmRecurring.js <<'EOF'
+          writeFile("src/lib/mmFilter.js", `
+          export function applyMMFilter(transactions, filter) {
+            if (!Array.isArray(transactions) || !filter) return transactions || [];
+            return transactions.filter((tx) => {
+              if (filter.type && tx.type !== filter.type) return false;
+              if (filter.category && tx.category !== filter.category) return false;
+              if (filter.categories?.length && !filter.categories.includes(tx.category)) return false;
+              if (filter.accounts?.length) {
+                const hitFrom = filter.accounts.includes(tx.from_account_name);
+                const hitTo = filter.accounts.includes(tx.to_account_name);
+                if (!hitFrom && !hitTo) return false;
+              }
+              return true;
+            });
+          }
+          `);
+
+          writeFile("src/lib/mmRecurring.js", `
           export function buildTxFromRecurring(r, dateObj) {
             return {
               type: r.type || "expense",
@@ -79,7 +140,6 @@ jobs:
               date: (dateObj || new Date()).toISOString()
             };
           }
-
           export function advanceDueDate(dateObj, frequency = "monthly", interval = 1, dayOfMonth) {
             const d = new Date(dateObj);
             const step = Number(interval) || 1;
@@ -91,54 +151,9 @@ jobs:
             }
             return d;
           }
-          EOF
+          `);
 
-          cat > src/lib/mmDateRange.js <<'EOF'
-          export function computeRange(rangeType, anchorDate, customStart, customEnd, monthStartDay = 1) {
-            const d = new Date(anchorDate || Date.now());
-            if (rangeType === "period" && customStart && customEnd) {
-              return { start: new Date(customStart), end: new Date(customEnd) };
-            }
-            if (rangeType === "annually") {
-              const start = new Date(d.getFullYear(), 0, 1);
-              const end = new Date(d.getFullYear() + 1, 0, 1);
-              return { start, end };
-            }
-            if (rangeType === "weekly") {
-              const day = d.getDay();
-              const diff = d.getDate() - day;
-              const start = new Date(d.getFullYear(), d.getMonth(), diff);
-              const end = new Date(d.getFullYear(), d.getMonth(), diff + 7);
-              return { start, end };
-            }
-            const startDay = Math.max(1, Math.min(28, Number(monthStartDay) || 1));
-            const start = new Date(d.getFullYear(), d.getMonth(), startDay);
-            const end = new Date(d.getFullYear(), d.getMonth() + 1, startDay);
-            return { start, end };
-          }
-          EOF
-
-          cat > src/lib/mmFilter.js <<'EOF'
-          export function applyMMFilter(transactions, filter) {
-            if (!Array.isArray(transactions) || !filter) return transactions || [];
-            return transactions.filter((tx) => {
-              if (filter.type && tx.type !== filter.type) return false;
-              if (filter.category && tx.category !== filter.category) return false;
-              if (filter.categories && Array.isArray(filter.categories) && filter.categories.length > 0) {
-                if (!filter.categories.includes(tx.category)) return false;
-              }
-              if (filter.accounts && Array.isArray(filter.accounts) && filter.accounts.length > 0) {
-                const hitFrom = filter.accounts.includes(tx.from_account_name);
-                const hitTo = filter.accounts.includes(tx.to_account_name);
-                if (!hitFrom && !hitTo) return false;
-              }
-              if (filter.account && tx.from_account_name !== filter.account && tx.to_account_name !== filter.account) return false;
-              return true;
-            });
-          }
-          EOF
-
-          cat > src/lib/mmSettings.js <<'EOF'
+          writeFile("src/lib/mmSettings.js", `
           import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES } from "./mmCategories";
 
           const SUBCAT_KEY = "mm_subcategory_enabled";
@@ -185,47 +200,883 @@ jobs:
             }
             return tx?.type || "expense";
           }
-          export function getEffectiveExpenseCategories() {
-            return DEFAULT_EXPENSE_CATEGORIES;
+          export function getEffectiveExpenseCategories() { return DEFAULT_EXPENSE_CATEGORIES; }
+          export function getEffectiveIncomeCategories() { return DEFAULT_INCOME_CATEGORIES; }
+          `);
+
+          writeFile("src/api/base44Client.js", `
+          const ENTITY_PREFIX = "jlc_entity_";
+          const DB_NAME = "JawadLaceDB";
+          const STORE_NAME = "entities";
+          const listeners = {};
+          const memoryCache = {};
+
+          function openDb() {
+            return new Promise((resolve) => {
+              if (typeof indexedDB === "undefined") return resolve(null);
+              const req = indexedDB.open(DB_NAME, 1);
+              req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+              };
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => resolve(null);
+            });
           }
-          export function getEffectiveIncomeCategories() {
-            return DEFAULT_INCOME_CATEGORIES;
+
+          function idbGet(key) {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve(null);
+              try {
+                const tx = db.transaction(STORE_NAME, "readonly");
+                const req = tx.objectStore(STORE_NAME).get(key);
+                req.onsuccess = () => resolve(req.result ?? null);
+                req.onerror = () => resolve(null);
+              } catch { resolve(null); }
+            });
           }
-          EOF
 
-          cat > src/components/mm/MMDateRangeBar.jsx <<'EOF'
-          import React from "react";
-          import { ChevronLeft, ChevronRight, Star, Search, SlidersHorizontal } from "lucide-react";
+          function idbSet(key, value) {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve(false);
+              try {
+                const tx = db.transaction(STORE_NAME, "readwrite");
+                const req = tx.objectStore(STORE_NAME).put(value, key);
+                req.onsuccess = () => resolve(true);
+                req.onerror = () => resolve(false);
+              } catch { resolve(false); }
+            });
+          }
 
-          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+          function idbAllKeys() {
+            return new Promise(async (resolve) => {
+              const db = await openDb();
+              if (!db) return resolve([]);
+              try {
+                const tx = db.transaction(STORE_NAME, "readonly");
+                const req = tx.objectStore(STORE_NAME).getAllKeys();
+                req.onsuccess = () => resolve(req.result || []);
+                req.onerror = () => resolve([]);
+              } catch { resolve([]); }
+            });
+          }
 
-          export default function MMDateRangeBar({
-            rangeType,
-            setRangeType,
-            anchorDate,
-            setAnchorDate,
-            lockType,
-            onToggleSearch,
-            onOpenFilter,
-            hasActiveFilter
-          }) {
-            const d = new Date(anchorDate || Date.now());
-            const step = (dir) => {
-              if (rangeType === "annually") {
-                setAnchorDate(new Date(d.getFullYear() + dir, d.getMonth(), 1));
-              } else if (rangeType === "weekly") {
-                setAnchorDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() + dir * 7));
-              } else {
-                setAnchorDate(new Date(d.getFullYear(), d.getMonth() + dir, 1));
+          window.__jlcStorage = {
+            async getEntityRows(name) {
+              const key = ENTITY_PREFIX + name;
+              if (Array.isArray(memoryCache[key])) return memoryCache[key];
+              const fromIdb = await idbGet(key);
+              if (Array.isArray(fromIdb)) {
+                memoryCache[key] = fromIdb;
+                return fromIdb;
+              }
+              try {
+                const raw = localStorage.getItem(key);
+                const parsed = raw ? JSON.parse(raw) : [];
+                const arr = Array.isArray(parsed) ? parsed : [];
+                memoryCache[key] = arr;
+                return arr;
+              } catch { return []; }
+            },
+            async setEntityRows(name, arr, event) {
+              const key = ENTITY_PREFIX + name;
+              const safeArr = Array.isArray(arr) ? arr : [];
+              memoryCache[key] = safeArr;
+              await idbSet(key, safeArr);
+              try {
+                if (JSON.stringify(safeArr).length < 1500000) {
+                  localStorage.setItem(key, JSON.stringify(safeArr));
+                }
+              } catch {}
+              if (event && listeners[name]) {
+                listeners[name].forEach((cb) => { try { cb(event); } catch {} });
+              }
+            },
+            async getAllEntityNames() {
+              const set = new Set(["Orders", "Stock", "Khata", "Hisab", "MMTransaction", "MMAccount", "MMAccountGroup", "MMBudget", "MMRecurring"]);
+              Object.keys(memoryCache).forEach((k) => {
+                if (k.startsWith(ENTITY_PREFIX)) set.add(k.slice(ENTITY_PREFIX.length));
+              });
+              const keys = await idbAllKeys();
+              keys.forEach((k) => {
+                if (typeof k === "string" && k.startsWith(ENTITY_PREFIX)) set.add(k.slice(ENTITY_PREFIX.length));
+              });
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith(ENTITY_PREFIX)) set.add(k.slice(ENTITY_PREFIX.length));
+              }
+              return Array.from(set);
+            }
+          };
+
+          function parseSort(sortArg) {
+            if (!sortArg) return { field: null, desc: false };
+            const s = typeof sortArg === "object" && sortArg.sort ? String(sortArg.sort) : String(sortArg);
+            return { field: s.startsWith("-") ? s.slice(1) : s, desc: s.startsWith("-") };
+          }
+
+          function sortRows(rows, sortArg) {
+            const { field, desc } = parseSort(sortArg);
+            if (!field) return rows;
+            return [...rows].sort((a, b) => {
+              const av = a?.[field] ?? "";
+              const bv = b?.[field] ?? "";
+              if (av < bv) return desc ? 1 : -1;
+              if (av > bv) return desc ? -1 : 1;
+              return 0;
+            });
+          }
+
+          function matchCond(val, cond) {
+            if (cond === undefined || cond === null || cond === "") return true;
+            if (typeof cond === "object" && !Array.isArray(cond)) {
+              if (cond.$in && Array.isArray(cond.$in)) return cond.$in.map(String).includes(String(val ?? ""));
+              if (cond.$ne !== undefined) return String(val ?? "") !== String(cond.$ne);
+              if (cond.$gte !== undefined || cond.$lt !== undefined) {
+                const t = new Date(val || 0).getTime();
+                if (cond.$gte !== undefined && t < new Date(cond.$gte).getTime()) return false;
+                if (cond.$lt !== undefined && t >= new Date(cond.$lt).getTime()) return false;
+                return true;
+              }
+            }
+            return String(val ?? "") === String(cond);
+          }
+
+          function matchFilter(row, query) {
+            if (!query || typeof query !== "object") return true;
+            return Object.entries(query).every(([k, v]) => matchCond(row?.[k], v));
+          }
+
+          function makeEntityHandler(name) {
+            return {
+              subscribe(callback) {
+                if (typeof callback !== "function") return () => {};
+                if (!listeners[name]) listeners[name] = new Set();
+                listeners[name].add(callback);
+                return () => listeners[name]?.delete(callback);
+              },
+              async count(query) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                return base.filter((r) => matchFilter(r, query)).length;
+              },
+              async list(sortStr, limit) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                let rows = sortRows(base, sortStr);
+                if (typeof limit === "number") rows = rows.slice(0, limit);
+                return rows;
+              },
+              async filter(query, sortOrOpts, limitArg) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                let rows = sortRows(base.filter((r) => matchFilter(r, query)), sortOrOpts);
+                const opts = typeof sortOrOpts === "object" && sortOrOpts !== null ? sortOrOpts : {};
+                const limit = typeof opts.limit === "number" ? opts.limit : (typeof limitArg === "number" ? limitArg : undefined);
+                const startIdx = opts.cursor ? Number(opts.cursor) || 0 : 0;
+                const sliced = typeof limit === "number" ? rows.slice(startIdx, startIdx + limit) : rows.slice(startIdx);
+                const nextCursor = typeof limit === "number" && startIdx + limit < rows.length ? String(startIdx + limit) : null;
+                return { items: sliced, has_more: Boolean(nextCursor), next_cursor: nextCursor };
+              },
+              async aggregate(opts = {}) {
+                const base = await window.__jlcStorage.getEntityRows(name);
+                const matched = base.filter((r) => matchFilter(r, opts.query));
+                const map = {};
+                matched.forEach((row) => {
+                  const keyParts = [];
+                  const rowObj = {};
+                  if (opts.dateBucket?.field) {
+                    const d = new Date(row?.[opts.dateBucket.field] || "");
+                    if (!isNaN(d.getTime())) {
+                      const bKey = opts.dateBucket.unit === "month"
+                        ? d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")
+                        : d.toISOString().slice(0, 10);
+                      rowObj[opts.dateBucket.field] = bKey;
+                      keyParts.push(bKey);
+                    }
+                  }
+                  if (opts.groupBy) {
+                    const gVal = row?.[opts.groupBy] ?? "";
+                    rowObj[opts.groupBy] = gVal;
+                    keyParts.push(String(gVal));
+                  }
+                  const k = keyParts.join("|") || "__all__";
+                  if (!map[k]) map[k] = { ...rowObj, sum_amount: 0, count: 0 };
+                  map[k].sum_amount += Number(row?.amount) || 0;
+                  map[k].count += 1;
+                });
+                return { rows: Object.values(map) };
+              },
+              async get(id) {
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                return rows.find((r) => String(r.id) === String(id)) || null;
+              },
+              async create(data) {
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                const now = new Date().toISOString();
+                const item = { ...data, id: data?.id || ("loc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)), created_date: data?.created_date || now, updated_date: now };
+                await window.__jlcStorage.setEntityRows(name, [item, ...rows], { type: "create", id: item.id, data: item });
+                return item;
+              },
+              async bulkCreate(items) {
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                const now = new Date().toISOString();
+                const created = (items || []).map((data, idx) => ({ ...data, id: data?.id || ("loc_" + Date.now() + "_" + idx), created_date: data?.created_date || now, updated_date: now }));
+                await window.__jlcStorage.setEntityRows(name, [...created, ...rows], { type: "create", data: created[0] });
+                return created;
+              },
+              async update(id, patch) {
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                const now = new Date().toISOString();
+                let updated = null;
+                const next = rows.map((r) => {
+                  if (String(r.id) === String(id)) {
+                    updated = { ...r, ...patch, updated_date: now };
+                    return updated;
+                  }
+                  return r;
+                });
+                await window.__jlcStorage.setEntityRows(name, next, { type: "update", id, data: updated });
+                return updated;
+              },
+              async delete(id) {
+                const rows = await window.__jlcStorage.getEntityRows(name);
+                await window.__jlcStorage.setEntityRows(name, rows.filter((r) => String(r.id) !== String(id)), { type: "delete", id });
+                return { success: true };
               }
             };
-            const label = rangeType === "annually"
-              ? `${d.getFullYear()}`
-              : `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+          }
+
+          export const base44 = {
+            entities: new Proxy({}, { get(_, prop) { return makeEntityHandler(String(prop)); } }),
+            auth: {
+              async me() { return { id: "offline-owner", email: "jawad@jawadlacecenter.local", full_name: "Jawad Lace Center", role: "admin" }; },
+              async isAuthenticated() { return true; },
+              logout() {},
+              redirectToLogin() {}
+            },
+            integrations: {
+              Core: {
+                async InvokeLLM() { return ""; },
+                async SendEmail() { return { ok: true }; },
+                async UploadFile() { return { file_url: "" }; },
+                async GenerateImage() { return { url: "" }; },
+                async ExtractDataFromUploadedFile() { return {}; }
+              }
+            },
+            appLogs: { async logUserInApp() { return { ok: true }; } }
+          };
+          `);
+
+          writeFile("src/lib/driveSync.js", `
+          import * as XLSX from "xlsx";
+
+          const JSON_FIELDS = new Set([
+            "color_quantities", "color_limits", "color_bg_colors",
+            "color_text_colors", "color_steps", "custom_colors",
+            "removed_colors", "scan_profile", "color_markers", "color_signatures"
+          ]);
+
+          function triggerDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.style.display = "none";
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 2500);
+          }
+
+          function readFileBuffer(file) {
+            return new Promise((resolve, reject) => {
+              if (file && typeof file.arrayBuffer === "function") {
+                file.arrayBuffer().then(resolve).catch(() => fallbackReader(file, resolve, reject));
+              } else {
+                fallbackReader(file, resolve, reject);
+              }
+            });
+          }
+
+          function fallbackReader(file, resolve, reject) {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error("File read failed"));
+            reader.readAsArrayBuffer(file);
+          }
+
+          function parseSqlInsertValues(sqlText, tableName) {
+            const rows = [];
+            const re = new RegExp("INSERT\\\\s+INTO\\\\s+[\\\"'\`\\\\[]?" + tableName + "[\\\"'\`\\\\]]?\\\\s*(?:\\\\(([^)]+)\\\\))?\\\\s*VALUES\\\\s*\\\\(([^;]+?)\\\\)\\\\s*;", "gi");
+            let m;
+            while ((m = re.exec(sqlText)) !== null) {
+              const cols = m[1] ? m[1].split(",").map((c) => c.replace(/[\\\"'\`\\[\\]\\s]/g, "")) : null;
+              const valsRaw = m[2];
+              const vals = [];
+              let cur = "";
+              let inStr = false;
+              for (let i = 0; i < valsRaw.length; i++) {
+                const ch = valsRaw[i];
+                if (ch === "'" && valsRaw[i + 1] === "'") { cur += "'"; i++; }
+                else if (ch === "'") inStr = !inStr;
+                else if (ch === "," && !inStr) { vals.push(cur.trim()); cur = ""; }
+                else cur += ch;
+              }
+              vals.push(cur.trim());
+              const obj = {};
+              vals.forEach((v, idx) => { obj[cols?.[idx] || ("col_" + idx)] = v === "NULL" ? "" : v; });
+              rows.push(obj);
+            }
+            return rows;
+          }
+
+          function normalizeDateIso(rawDt) {
+            if (!rawDt) return new Date().toISOString();
+            const s = String(rawDt).trim();
+            if (/^\\d{10,13}$/.test(s)) {
+              const ms = s.length === 10 ? Number(s) * 1000 : Number(s);
+              return new Date(ms).toISOString();
+            }
+            const d = new Date(s.length === 10 && /^\\d{4}-\\d{2}-\\d{2}$/.test(s) ? s + "T00:00:00" : s);
+            return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+          }
+
+          function mapInOutType(codeOrType) {
+            const val = String(codeOrType ?? "").toLowerCase().trim();
+            if (val === "0" || val === "income" || val.includes("inc")) return "income";
+            if (val === "2" || val === "3" || val === "transfer" || val.includes("trans")) return "transfer";
+            return "expense";
+          }
+
+          function convertRealbyteDumpToEntities(rawObjOrText) {
+            let inoutcome = [];
+            let zcategory = [];
+            let assets = [];
+            let creditCards = [];
+
+            if (typeof rawObjOrText === "string") {
+              inoutcome = parseSqlInsertValues(rawObjOrText, "INOUTCOME");
+              zcategory = parseSqlInsertValues(rawObjOrText, "ZCATEGORY");
+              assets = parseSqlInsertValues(rawObjOrText, "ASSETS");
+            } else if (rawObjOrText && typeof rawObjOrText === "object") {
+              inoutcome = rawObjOrText.INOUTCOME || rawObjOrText.inoutcome || rawObjOrText.transactions || rawObjOrText.MoneyBookElem || [];
+              zcategory = rawObjOrText.ZCATEGORY || rawObjOrText.zcategory || [];
+              assets = rawObjOrText.ASSETS || rawObjOrText.assets || rawObjOrText.assetChartData || [];
+              creditCards = rawObjOrText.creditCards || rawObjOrText.CREDIT_CARDS || [];
+            }
+
+            if (!inoutcome.length && !assets.length && !creditCards.length) return null;
+
+            const catMap = {};
+            zcategory.forEach((c) => {
+              const id = String(c.Z_PK || c.ID || c.id || c.mcid || "");
+              const name = String(c.ZNAME || c.NAME || c.name || c.mbCategory || "").trim();
+              if (id && name) catMap[id] = name;
+            });
+
+            const accMap = {};
+            const mmAccounts = [];
+
+            [...assets, ...creditCards].forEach((a, idx) => {
+              const isCard = idx >= assets.length || a.notPayMoney !== undefined || a.jungsanDay !== undefined || a.paymentDay !== undefined;
+              const id = String(a.assetId || a.Z_PK || a.ID || a.id || (idx + 1));
+              const name = String(a.assetName || a.ZNAME || a.NIC_NAME || a.NAME || a.name || ("Account " + (idx + 1))).trim();
+              accMap[id] = name;
+              const rawBal = a.assetMoney ?? a.ZINIT_MONEY ?? a.INIT_MONEY ?? 0;
+              const balNum = isCard ? -(Math.abs(Number(rawBal) || 0)) : (Number(rawBal) || 0);
+              mmAccounts.push({
+                id: "rb_acc_" + id,
+                name,
+                group_name: String(a.assetGroupId || a.ZGROUP || a.GROUP_NAME || (isCard ? "Loan" : "JAWAD AHMAD")).trim() || "JAWAD AHMAD",
+                role: isCard ? "card" : (String(a.assetType || "asset")),
+                starting_balance: balNum,
+                linkAssetId: a.linkAssetId ? String(a.linkAssetId) : "",
+                notPayMoney: a.notPayMoney !== undefined ? Number(a.notPayMoney) || 0 : undefined,
+                jungsanDay: a.jungsanDay !== undefined ? Number(a.jungsanDay) || 0 : undefined,
+                paymentDay: a.paymentDay !== undefined ? Number(a.paymentDay) || 0 : undefined,
+                sort_order: idx + 1
+              });
+            });
+
+            const mmTransactions = inoutcome.map((r, idx) => {
+              const type = mapInOutType(r.inOutCode ?? r.inOutType ?? r.ZDO_TYPE ?? r.DO_TYPE ?? r.type ?? "1");
+              const amt = Math.abs(Number(r.mbCash ?? r.ZMONEY ?? r.MONEY ?? r.amount ?? 0) || 0);
+              const catId = String(r.mcid || r.ZCATEGORY || r.CATEGORY_UID || r.category || "");
+              const catName = String(r.mbCategory || catMap[catId] || r.ZCATEGORY_NAME || r.category_name || catId || (type === "income" ? "Profit" : "Other's")).trim();
+
+              const fromId = String(r.assetId || r.ZASSET || r.ASSET_UID || r.from_account_name || "");
+              const toId = String(r.toAssetId || r.targetAssetId || r.ZTO_ASSET || r.TO_ASSET_UID || r.to_account_name || "");
+              const fromName = accMap[fromId] || fromId || (mmAccounts[0]?.name || "JAWAD AHMAD");
+              const toName = accMap[toId] || toId || (mmAccounts[1]?.name || mmAccounts[0]?.name || "ALBURAQ");
+
+              const noteVal = r.mbContent ?? r.ZCONTENT ?? r.CONTENT ?? r.note ?? "";
+              const detailParts = [
+                r.mbDetailContent ?? r.ZMEMO ?? r.MEMO ?? r.detail ?? "",
+                r.payType ? ("PayType: " + r.payType) : "",
+                r.inOutType ? ("Type: " + r.inOutType) : ""
+              ].filter(Boolean);
+
+              return {
+                id: "rb_tx_" + (r.id || r.Z_PK || r.ID || idx),
+                type,
+                amount: amt,
+                category: type === "transfer" ? "" : catName,
+                subcategory: String(r.subCategory || r.ZSUBCATEGORY_NAME || r.subcategory || "").trim(),
+                from_account_name: type === "income" ? "" : fromName,
+                to_account_name: type === "expense" ? "" : toName,
+                note: String(noteVal),
+                detail: detailParts.join(" | "),
+                date: normalizeDateIso(r.mbDate || r.ZDATE || r.WDATE || r.date || "")
+              };
+            });
+
+            return { MMTransaction: mmTransactions, MMAccount: mmAccounts };
+          }
+
+          async function syncAccountsFromTransactions(txRows, accountRows) {
+            if (!window.__jlcStorage) return;
+            const existing = await window.__jlcStorage.getEntityRows("MMAccount");
+            const byName = new Map();
+            (existing || []).forEach((a) => {
+              const n = String(a?.name || "").trim();
+              if (n) byName.set(n, a);
+            });
+            if (Array.isArray(accountRows)) {
+              accountRows.forEach((r, idx) => {
+                const n = String(r?.name || r?.assetName || "").trim();
+                if (!n) return;
+                byName.set(n, {
+                  id: byName.get(n)?.id || ("mm_acc_imp_" + idx + "_" + n.replace(/\\W+/g, "_")),
+                  name: n,
+                  group_name: String(r?.group_name || r?.assetGroupId || "JAWAD AHMAD").trim() || "JAWAD AHMAD",
+                  role: String(r?.role || r?.assetType || "asset").trim() || "asset",
+                  starting_balance: Number(r?.starting_balance ?? r?.assetMoney) || 0,
+                  sort_order: idx + 1
+                });
+              });
+            }
+            if (Array.isArray(txRows)) {
+              txRows.forEach((r, idx) => {
+                [r?.from_account_name, r?.to_account_name].forEach((rawN, j) => {
+                  const n = String(rawN || "").trim();
+                  if (n && !byName.has(n)) {
+                    byName.set(n, {
+                      id: "mm_acc_tx_" + idx + "_" + j + "_" + n.replace(/\\W+/g, "_"),
+                      name: n,
+                      group_name: "JAWAD AHMAD",
+                      role: "asset",
+                      starting_balance: 0,
+                      sort_order: byName.size + 1
+                    });
+                  }
+                });
+              });
+            }
+            await window.__jlcStorage.setEntityRows("MMAccount", Array.from(byName.values()));
+          }
+
+          export async function collectAllData() {
+            const entities = {};
+            const names = window.__jlcStorage ? await window.__jlcStorage.getAllEntityNames() : ["Orders", "Stock", "Khata", "Hisab", "MMTransaction", "MMAccount"];
+            for (const name of names) {
+              const rows = window.__jlcStorage ? await window.__jlcStorage.getEntityRows(name) : [];
+              if (rows && rows.length > 0) entities[name] = rows;
+            }
+            return entities;
+          }
+
+          export async function applyAllData(entitiesObj) {
+            if (!entitiesObj || typeof entitiesObj !== "object") return {};
+            const summary = {};
+            for (const [name, rows] of Object.entries(entitiesObj)) {
+              if (Array.isArray(rows) && window.__jlcStorage) {
+                await window.__jlcStorage.setEntityRows(name, rows);
+                summary[name] = rows.length;
+              }
+            }
+            const txSource = entitiesObj.Transactions || entitiesObj.MMTransaction || entitiesObj.Hisab;
+            if (Array.isArray(txSource) && window.__jlcStorage) {
+              await window.__jlcStorage.setEntityRows("MMTransaction", txSource);
+              summary.MMTransaction = txSource.length;
+              await syncAccountsFromTransactions(txSource, entitiesObj.Accounts || entitiesObj.MMAccount);
+              const savedAccs = await window.__jlcStorage.getEntityRows("MMAccount");
+              summary.MMAccount = savedAccs.length;
+            }
+            return summary;
+          }
+
+          export async function exportBackupJson() {
+            const payload = { app: "JawadLaceCenter-Hisab", version: 1, exportedAt: new Date().toISOString(), entities: await collectAllData() };
+            const filename = "hisab-local-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+            const jsonStr = JSON.stringify(payload, null, 2);
+            triggerDownload(new Blob([jsonStr], { type: "application/json" }), filename);
+            return { filename, jsonStr };
+          }
+
+          export async function exportBackupXlsx() {
+            const wb = XLSX.utils.book_new();
+            const names = window.__jlcStorage ? await window.__jlcStorage.getAllEntityNames() : ["Orders", "Stock", "Khata", "Hisab", "MMTransaction", "MMAccount"];
+            for (const sheet of names) {
+              const rows = window.__jlcStorage ? await window.__jlcStorage.getEntityRows(sheet) : [];
+              const flat = Array.isArray(rows) && rows.length ? rows.map((row) => {
+                const out = {};
+                Object.entries(row || {}).forEach(([k, v]) => {
+                  out[k] = (v !== null && typeof v === "object") ? JSON.stringify(v) : (v ?? "");
+                });
+                return out;
+              }) : [{}];
+              XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(flat), sheet.slice(0, 31));
+            }
+            const filename = "jawad-lace-backup-" + new Date().toISOString().slice(0, 10) + ".xlsx";
+            const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+            triggerDownload(new Blob([wbout], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
+            return filename;
+          }
+
+          function normalizeImportedRow(row) {
+            const out = {};
+            Object.entries(row).forEach(([k, v]) => {
+              if (JSON_FIELDS.has(k) && typeof v === "string" && v.trim()) {
+                try { out[k] = JSON.parse(v); return; } catch {}
+              }
+              out[k] = v;
+            });
+            return out;
+          }
+
+          export async function importBackupFile(file) {
+            if (!file) throw new Error("Koi file select nahi hui.");
+            const buf = await readFileBuffer(file);
+            const bytes = new Uint8Array(buf);
+            const trimmed = new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim();
+
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+              const parsed = JSON.parse(trimmed);
+              const rb = convertRealbyteDumpToEntities(parsed);
+              if (rb) return await applyAllData(rb);
+              if (parsed?.entities) return await applyAllData(parsed.entities);
+              if (Array.isArray(parsed)) return await applyAllData({ MMTransaction: parsed });
+              return await applyAllData(parsed);
+            }
+            if (trimmed.includes("INOUTCOME") || trimmed.includes("INSERT INTO") || trimmed.includes("mbCash") || trimmed.includes("inOutCode")) {
+              const rb = convertRealbyteDumpToEntities(trimmed);
+              if (rb) return await applyAllData(rb);
+            }
+
+            const wb = XLSX.read(bytes, { type: "array" });
+            const parsedSheets = {};
+            for (const sheetName of wb.SheetNames) {
+              const rawRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: "" });
+              parsedSheets[sheetName] = rawRows.map(normalizeImportedRow);
+            }
+            return await applyAllData(convertRealbyteDumpToEntities(parsedSheets) || parsedSheets);
+          }
+
+          export async function importRawTextBackup(rawText) {
+            const trimmed = String(rawText || "").trim();
+            if (!trimmed) throw new Error("Data khali hai.");
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+              const parsed = JSON.parse(trimmed);
+              const rb = convertRealbyteDumpToEntities(parsed);
+              if (rb) return await applyAllData(rb);
+              if (parsed?.entities) return await applyAllData(parsed.entities);
+              if (Array.isArray(parsed)) return await applyAllData({ MMTransaction: parsed });
+              return await applyAllData(parsed);
+            }
+            const rb = convertRealbyteDumpToEntities(trimmed);
+            if (rb) return await applyAllData(rb);
+            throw new Error("Valid JSON, MoneyBookElem, ya INOUTCOME data nahi mila.");
+          }
+          `);
+
+          writeFile("src/components/BackupModal.jsx", `
+          import React, { useRef, useState, useEffect } from "react";
+          import { exportBackupJson, exportBackupXlsx, importBackupFile, importRawTextBackup } from "@/lib/driveSync";
+
+          export default function BackupModal() {
+            const fileRef = useRef(null);
+            const [open, setOpen] = useState(false);
+            const [pasteText, setPasteText] = useState("");
+            const [showPaste, setShowPaste] = useState(false);
+            const [status, setStatus] = useState("");
+            const [busy, setBusy] = useState(false);
+
+            useEffect(() => {
+              window.__jlcOpenBackup = () => setOpen(true);
+              return () => { delete window.__jlcOpenBackup; };
+            }, []);
+
+            const handleJsonExport = async () => {
+              setBusy(true);
+              setStatus("");
+              try {
+                const { filename, jsonStr } = await exportBackupJson();
+                try { await navigator.clipboard?.writeText?.(jsonStr); } catch {}
+                setStatus("Local JSON backup ban gaya: " + filename);
+              } catch (err) {
+                setStatus("Backup error: " + err.message);
+              } finally { setBusy(false); }
+            };
+
+            const handleXlsxExport = async () => {
+              setBusy(true);
+              setStatus("");
+              try {
+                const fname = await exportBackupXlsx();
+                setStatus("Excel file download shuru: " + fname);
+              } catch (err) {
+                setStatus("Export error: " + err.message);
+              } finally { setBusy(false); }
+            };
+
+            const handleFileImport = async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setBusy(true);
+              setStatus("File import ho rahi hai...");
+              try {
+                const summary = await importBackupFile(file);
+                setStatus("Import mukammal: " + JSON.stringify(summary) + " - Reloading...");
+                setTimeout(() => window.location.reload(), 900);
+              } catch (err) {
+                setStatus("Import error: " + (err?.message || String(err)));
+              } finally {
+                setBusy(false);
+                e.target.value = "";
+              }
+            };
+
+            const handlePasteImport = async () => {
+              setBusy(true);
+              setStatus("Data import ho raha hai...");
+              try {
+                const summary = await importRawTextBackup(pasteText);
+                setStatus("Data load ho gaya: " + JSON.stringify(summary) + " - Reloading...");
+                setTimeout(() => window.location.reload(), 900);
+              } catch (err) {
+                setStatus("Import error: " + (err?.message || String(err)));
+              } finally { setBusy(false); }
+            };
+
+            if (!open) return null;
 
             return (
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card">
-                <div className="flex items-center gap-1.5">
+              <div style={{ position: "fixed", inset: 0, zIndex: 10005, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+                <div style={{ background: "#fff", borderRadius: 12, padding: 16, width: "100%", maxWidth: 420, maxHeight: "90vh", overflowY: "auto" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ fontSize: 16 }}>Local Backup & Restore</strong>
+                    <button type="button" onClick={() => setOpen(false)} style={{ padding: "4px 10px", fontWeight: 700 }}>X</button>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+                    <button type="button" disabled={busy} onClick={handleJsonExport} style={{ width: "100%", padding: 11, background: "#059669", color: "#fff", border: "none", borderRadius: 8, fontWeight: 700 }}>
+                      1. Save Local Backup (.json)
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} style={{ width: "100%", padding: 11, background: "#2563eb", color: "#fff", border: "none", borderRadius: 8, fontWeight: 700 }}>
+                      2. Restore / Import File (.json / .xls / .xlsx / .sql / .sqlite)
+                    </button>
+                    <button type="button" disabled={busy} onClick={handleXlsxExport} style={{ width: "100%", padding: 10, background: "#0f172a", color: "#fff", border: "none", borderRadius: 8, fontWeight: 600 }}>
+                      3. Export Excel (.xlsx)
+                    </button>
+                    <button type="button" onClick={() => setShowPaste((v) => !v)} style={{ width: "100%", padding: 9, background: "#f1f5f9", color: "#0f172a", border: "1px solid #cbd5e1", borderRadius: 8, fontWeight: 600, fontSize: 13 }}>
+                      {showPaste ? "Paste Box Band Karein" : "4. Paste Money Manager Data (SQL / JSON)"}
+                    </button>
+                    <input ref={fileRef} type="file" accept="*/*" hidden onChange={handleFileImport} />
+                  </div>
+
+                  {showPaste && (
+                    <div style={{ marginTop: 10 }}>
+                      <textarea rows={5} value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder="Yahan JSON, MoneyBookElem, ya SQL data paste karein..." style={{ width: "100%", padding: 8, border: "1px solid #cbd5e1", borderRadius: 8, fontSize: 12 }} />
+                      <button type="button" disabled={busy || !pasteText.trim()} onClick={handlePasteImport} style={{ width: "100%", marginTop: 6, padding: 9, background: "#d97706", color: "#fff", border: "none", borderRadius: 8, fontWeight: 700 }}>
+                        Paste Data Import Karein
+                      </button>
+                    </div>
+                  )}
+
+                  {status && <p style={{ marginTop: 10, fontSize: 13, background: "#f1f5f9", padding: 8, borderRadius: 6 }}>{status}</p>}
+                </div>
+              </div>
+            );
+          }
+          `);
+
+          writeFile("src/lib/AuthContext.jsx", `
+          import React, { createContext, useState, useContext, useEffect } from "react";
+          import { appParams } from "@/lib/app-params";
+          import BackupModal from "@/components/BackupModal";
+
+          const AuthContext = createContext();
+          const OFFLINE_USER = { id: "offline-owner", email: "jawad@jawadlacecenter.local", full_name: "Jawad Lace Center", role: "admin" };
+
+          class ScreenErrorBoundary extends React.Component {
+            constructor(props) { super(props); this.state = { error: null }; }
+            static getDerivedStateFromError(error) { return { error }; }
+            render() {
+              if (this.state.error) {
+                return (
+                  <div style={{ padding: 16, fontFamily: "sans-serif" }}>
+                    <h3>App Render Error</h3>
+                    <pre style={{ whiteSpace: "pre-wrap", color: "#b91c1c" }}>{String(this.state.error?.message || this.state.error)}</pre>
+                  </div>
+                );
+              }
+              return this.props.children;
+            }
+          }
+
+          export const AuthProvider = ({ children }) => {
+            const [user, setUser] = useState(OFFLINE_USER);
+            const [isAuthenticated, setIsAuthenticated] = useState(true);
+            const [isLoadingAuth, setIsLoadingAuth] = useState(false);
+            const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(false);
+            const [authError, setAuthError] = useState(null);
+            const [authChecked, setAuthChecked] = useState(true);
+            const [appPublicSettings, setAppPublicSettings] = useState({ id: appParams.appId || "com.jawad.lacecenter", public_settings: {} });
+            const [isOfflineMode, setIsOfflineMode] = useState(true);
+
+            useEffect(() => {
+              setUser(OFFLINE_USER);
+              setIsAuthenticated(true);
+              setIsOfflineMode(true);
+              setAuthChecked(true);
+              setIsLoadingAuth(false);
+              setIsLoadingPublicSettings(false);
+              setAuthError(null);
+            }, []);
+
+            const syncOfflineState = async () => {
+              setUser(OFFLINE_USER);
+              setIsAuthenticated(true);
+              setIsOfflineMode(true);
+              setAuthChecked(true);
+              setIsLoadingAuth(false);
+              setIsLoadingPublicSettings(false);
+              setAuthError(null);
+            };
+
+            return (
+              <ScreenErrorBoundary>
+                <AuthContext.Provider value={{
+                  user, isAuthenticated, isLoadingAuth, isLoadingPublicSettings,
+                  authError, appPublicSettings, authChecked, isOfflineMode,
+                  logout: syncOfflineState, navigateToLogin: syncOfflineState,
+                  checkUserAuth: syncOfflineState, checkAppState: syncOfflineState
+                }}>
+                  {children}
+                  <BackupModal />
+                </AuthContext.Provider>
+              </ScreenErrorBoundary>
+            );
+          };
+
+          export const useAuth = () => {
+            const ctx = useContext(AuthContext);
+            if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
+            return ctx;
+          };
+          `);
+          NODESCRIPT
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install dependencies and build web app
+        run: |
+          npm install xlsx
+          if [ -f "package-lock.json" ]; then
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+          npm run build
+          node - <<'FIXHTML'
+          const fs = require("fs");
+          const p = "dist/index.html";
+          if (fs.existsSync(p)) {
+            let html = fs.readFileSync(p, "utf8");
+            html = html.replace(/(\/assets\/)/g, "./assets/");
+            html = html.replace(/<div id="root"><\/div>/, "<div id=\\"root\\">Loading Jawad Lace Center...</div>");
+            const errHook = "<script>window.addEventListener(\\"error\\",function(e){var d=document.getElementById(\\"root\\");if(d&&d.innerText.indexOf(\\"Loading\\")===0){d.innerHTML=\\"<pre style=padding:12px;color:#b91c1c;white-space:pre-wrap>\\"+(e.message||e)+\\"</pre>\\";}});</script>";
+            html = html.replace(/<\/body>/i, errHook + "</body>");
+            fs.writeFileSync(p, html, "utf8");
+          }
+          FIXHTML
+
+      - name: Prepare Capacitor Android project
+        run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
+          WEB_DIR="dist"
+          if [ ! -d "dist" ] && [ -d "build" ]; then
+            WEB_DIR="build"
+          elif [ ! -d "dist" ] && [ -d "www" ]; then
+            WEB_DIR="www"
+          fi
+          cat > capacitor.config.json <<EOF
+          {
+            "appId": "com.jawad.lacecenter",
+            "appName": "Jawad Lace Center",
+            "webDir": "$WEB_DIR"
+          }
+          EOF
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+          node - <<'FIXMANIFEST'
+          const fs = require("fs");
+          const manifestPath = "android/app/src/main/AndroidManifest.xml";
+          if (fs.existsSync(manifestPath)) {
+            let xml = fs.readFileSync(manifestPath, "utf8");
+
+            if (!xml.includes('xmlns:android="http://schemas.android.com/apk/res/android"')) {
+              xml = xml.replace(
+                /<manifest(\s|>)/,
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android"$1'
+              );
+            }
+
+            const perms = [
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.WRITE_EXTERNAL_STORAGE",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_MEDIA_VIDEO"
+            ];
+
+            const missingPerms = perms.filter((p) => !xml.includes(`android:name="${p}"`));
+            if (missingPerms.length > 0 && xml.includes("<application")) {
+              const permTags = missingPerms
+                .map((p) => `    <uses-permission android:name="${p}" />`)
+                .join("\n");
+              xml = xml.replace(/<application(\s|>)/, `${permTags}\n\n    <application$1`);
+            }
+
+            fs.writeFileSync(manifestPath, xml, "utf8");
+          }
+          FIXMANIFEST
+
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk                <div className="flex items-center gap-1.5">
                   <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg bg-transparent"><ChevronLeft size={18} /></button>
                   <span className="px-1.5 text-sm font-bold">{label}</span>
                   <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg bg-transparent"><ChevronRight size={18} /></button>
