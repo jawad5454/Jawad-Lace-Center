@@ -1164,7 +1164,7 @@ jobs:
 
               accounts.forEach((acc) => {
                 const g = acc.group_name || "JAWAD AHMAD";
-                const bal = Number(balances[acc.name] ?? a.starting_balance) || 0;
+                const bal = Number(balances[acc.name] ?? acc.starting_balance) || 0;
                 if (g === "Loan" || g === "Overdrafts" || bal < 0) {
                   lSum += Math.abs(bal);
                 } else {
@@ -1822,7 +1822,11 @@ jobs:
                     <>
                       <div className="flex items-center justify-between px-2 py-2 text-xs font-bold">
                         <label className="flex items-center gap-2">
-                          <input type="checkbox" checked={selCats.length === 0} onChange={() => setSelCats([])} />
+                          <input
+                            type="checkbox"
+                            checked={selCats.length === 0}
+                            onChange={() => setSelCats([])}
+                          />
                           <span>All</span>
                         </label>
                         <span className="text-muted-foreground">This month</span>
@@ -2731,7 +2735,7 @@ jobs:
                 if (typeof window.__jlcOpenBackup === "function") {
                   window.__jlcOpenBackup();
                 } else {
-                  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Backup / Drive"));
+                  const btn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Local Backup"));
                   btn?.click();
                 }
               } else if (key === "accounts") {
@@ -3117,7 +3121,7 @@ jobs:
 
               const amt = Math.abs(Number(r.ZMONEY ?? r.MONEY ?? r.amount ?? 0) || 0);
               const catId = String(r.ZCATEGORY ?? r.CATEGORY_UID ?? r.category ?? '');
-              const catName = catMap[catId] || String(r.ZCATEGORY_NAME || r.category_name || catId || (type === 'income' ? 'Profit' : 'Other\'s'));
+              const catName = catMap[catId] || String(r.ZCATEGORY_NAME || r.category_name || catId || (type === 'income' ? 'Profit' : "Other's"));
 
               const fromId = String(r.ZASSET ?? r.ASSET_UID ?? r.from_account_name ?? '');
               const toId = String(r.ZTO_ASSET ?? r.TO_ASSET_UID ?? r.to_account_name ?? '');
@@ -3763,7 +3767,7 @@ jobs:
 
       - name: Prepare Capacitor Android project
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
           WEB_DIR="dist"
           if [ ! -d "dist" ] && [ -d "build" ]; then
             WEB_DIR="build"
@@ -3781,6 +3785,28 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+          node -e '
+          const fs = require("fs");
+          const manifestPath = "android/app/src/main/AndroidManifest.xml";
+          if (fs.existsSync(manifestPath)) {
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            const perms = [
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.WRITE_EXTERNAL_STORAGE",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_MEDIA_VIDEO"
+            ];
+            for (const p of perms) {
+              if (!xml.includes(p)) {
+                xml = xml.replace("<manifest ", `<manifest xmlns:android="http://schemas.android.com/apk/res/android" `);
+                xml = xml.replace("<application", `<uses-permission android:name="${p}" />\n    <application`);
+              }
+            }
+            fs.writeFileSync(manifestPath, xml, "utf8");
+          }
+          '
 
       - name: Build debug APK
         run: |
