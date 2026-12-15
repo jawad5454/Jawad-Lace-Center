@@ -3826,3 +3826,120 @@ jobs:
         with:
           name: app-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+import React, { useState, useEffect } from "react";
+
+const INITIAL_TASKS = [
+  { id: 1, phase: "Phase 1: Dhancha & Hifazat", title: "Dukan ka shutter aage nikalna", done: false },
+  { id: 2, phase: "Phase 1: Dhancha & Hifazat", title: "Pillar glass shelves ke kinaron par side guard lagana", done: false },
+  { id: 3, phase: "Phase 1: Dhancha & Hifazat", title: "Tooti hui sheeshe ki almariyon ki marammat", done: false },
+  { id: 4, phase: "Phase 1: Dhancha & Hifazat", title: "Shop front par naya board lagana (customer shift)", done: false },
+  { id: 5, phase: "Phase 2: Saman & Thakan Kam Karna", title: "9-foot unche khanon mein sirf extra stock rakhna, rozana saman 3-6ft mein lana", done: false },
+  { id: 6, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Konon wali rolling almariyon ki jagah zyada saman wali shelves set karna", done: false },
+  { id: 7, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Har khane par category label lagana taake saman foran mile", done: false },
+  { id: 8, phase: "Phase 3: Counter & Nazar", title: "Lohe ke frame aur glass top wala naya counter banwana", done: false },
+  { id: 9, phase: "Phase 3: Counter & Nazar", title: "Counter ke peeche uncha step platform rakhna (back customers par nazar)", done: false },
+  { id: 10, phase: "Phase 4: Hisab & Tech", title: "1-Oct-2026 se baqi hisab roz 30 min de kar mukammal karna", done: false },
+  { id: 11, phase: "Phase 4: Hisab & Tech", title: "Naye dukan mein CCTV camera setup", done: false },
+  { id: 12, phase: "Phase 4: Hisab & Tech", title: "POS billing machine aur shop app ke baqi kaam", done: false },
+  { id: 13, phase: "Phase 4: Hisab & Tech", title: "Internet business (jawad.net) setup plan", done: false }
+];
+
+export default function ShopSetupTasks() {
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem("jlc_setup_tasks_v1");
+      return saved ? JSON.parse(saved) : INITIAL_TASKS;
+    } catch {
+      return INITIAL_TASKS;
+    }
+  });
+  const [newTitle, setNewTitle] = useState("");
+  const [newPhase, setNewPhase] = useState("Phase 1: Dhancha & Hifazat");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("jlc_setup_tasks_v1", JSON.stringify(tasks));
+    } catch {}
+  }, [tasks]);
+
+  const toggleTask = (id) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  };
+
+  const addTask = (e) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    setTasks((prev) => [
+      ...prev,
+      { id: Date.now(), phase: newPhase, title: newTitle.trim(), done: false }
+    ]);
+    setNewTitle("");
+  };
+
+  const phases = Array.from(new Set(tasks.map((t) => t.phase)));
+  const doneCount = tasks.filter((t) => t.done).length;
+
+  return (
+    <div className="p-3 space-y-4 pb-24 max-w-2xl mx-auto">
+      <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-extrabold">Naye Dukan Setup Checklist</h2>
+          <p className="text-xs text-muted-foreground">Tartib se mukammal karein taake ek kaam doosre ko na roke</p>
+        </div>
+        <span className="px-3 py-1 rounded-full bg-slate-900 text-white text-xs font-bold">
+          {doneCount} / {tasks.length}
+        </span>
+      </div>
+
+      <form onSubmit={addTask} className="bg-card border border-border rounded-xl p-3 space-y-2">
+        <input
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          placeholder="Naya kaam ya kami likhein..."
+          className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
+        />
+        <div className="flex gap-2">
+          <select
+            value={newPhase}
+            onChange={(e) => setNewPhase(e.target.value)}
+            className="flex-1 px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+          >
+            <option value="Phase 1: Dhancha & Hifazat">Phase 1: Dhancha & Hifazat</option>
+            <option value="Phase 2: Saman & Thakan Kam Karna">Phase 2: Saman & Thakan Kam Karna</option>
+            <option value="Phase 3: Counter & Nazar">Phase 3: Counter & Nazar</option>
+            <option value="Phase 4: Hisab & Tech">Phase 4: Hisab & Tech</option>
+          </select>
+          <button type="submit" className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
+            Add
+          </button>
+        </div>
+      </form>
+
+      {phases.map((phase) => {
+        const items = tasks.filter((t) => t.phase === phase);
+        return (
+          <div key={phase} className="bg-card border border-border rounded-xl overflow-hidden">
+            <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-extrabold text-slate-700">
+              {phase}
+            </div>
+            <div className="divide-y divide-border">
+              {items.map((item) => (
+                <label key={item.id} className="flex items-start gap-3 px-3 py-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    onChange={() => toggleTask(item.id)}
+                    className="mt-1"
+                  />
+                  <span className={`text-sm ${item.done ? "line-through text-muted-foreground" : "font-medium"}`}>
+                    {item.title}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
