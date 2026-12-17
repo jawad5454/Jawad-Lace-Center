@@ -138,6 +138,8 @@ jobs:
           const CARRY_KEY = "mm_carry_over";
           const MONTH_START_KEY = "mm_month_start_day";
           const TRANSFER_EXP_KEY = "mm_transfer_exp_accts";
+          const BOOKMARKS_KEY = "mm_bookmarks_v1";
+          const BUDGETS_KEY = "mm_budgets_v1";
 
           export function getMonthStartDay() {
             try { return Number(localStorage.getItem(MONTH_START_KEY)) || 1; } catch { return 1; }
@@ -188,6 +190,24 @@ jobs:
             }
             return tx?.type || "expense";
           }
+          export function getBookmarks() {
+            try {
+              const arr = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || "[]");
+              return Array.isArray(arr) ? arr : [];
+            } catch { return []; }
+          }
+          export function saveBookmarks(list) {
+            try { localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(Array.isArray(list) ? list : [])); } catch {}
+          }
+          export function getBudgets() {
+            try {
+              const obj = JSON.parse(localStorage.getItem(BUDGETS_KEY) || "{}");
+              return obj && typeof obj === "object" ? obj : {};
+            } catch { return {}; }
+          }
+          export function saveBudgets(obj) {
+            try { localStorage.setItem(BUDGETS_KEY, JSON.stringify(obj || {})); } catch {}
+          }
           export function getEffectiveExpenseCategories() { return DEFAULT_EXPENSE_CATEGORIES; }
           export function getEffectiveIncomeCategories() { return DEFAULT_INCOME_CATEGORIES; }
           EOF
@@ -196,7 +216,7 @@ jobs:
           import React from "react";
           import { ChevronLeft, ChevronRight, Star, Search, SlidersHorizontal } from "lucide-react";
           const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-          export default function MMDateRangeBar({ rangeType, setRangeType, anchorDate, setAnchorDate, lockType, onToggleSearch, onOpenFilter, hasActiveFilter }) {
+          export default function MMDateRangeBar({ rangeType, setRangeType, anchorDate, setAnchorDate, lockType, onToggleSearch, onOpenFilter, onOpenBookmarks, hasActiveFilter }) {
             const d = new Date(anchorDate || Date.now());
             const step = (dir) => {
               if (rangeType === "annually") {
@@ -223,7 +243,7 @@ jobs:
                   )}
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <button type="button" onClick={() => setAnchorDate(new Date())} className="p-1.5" title="Bookmark / Today">
+                  <button type="button" onClick={() => onOpenBookmarks && onOpenBookmarks()} className="p-1.5" title="Bookmarks">
                     <Star size={18} />
                   </button>
                   <button type="button" onClick={() => onToggleSearch && onToggleSearch()} className="p-1.5" title="Search">
@@ -232,6 +252,124 @@ jobs:
                   <button type="button" onClick={() => onOpenFilter && onOpenFilter()} className={`p-1.5 rounded-lg ${hasActiveFilter ? "bg-red-600 text-white" : ""}`} title="Filter">
                     <SlidersHorizontal size={18} />
                   </button>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/BookmarksSheet.jsx <<'EOF'
+          import React, { useState, useEffect } from "react";
+          import { X, Plus, Trash2 } from "lucide-react";
+          import { formatRs, DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES } from "@/lib/mmCategories";
+          import { getBookmarks, saveBookmarks } from "@/lib/mmSettings";
+
+          export default function BookmarksSheet({ open, onOpenChange, accounts = [], onUseBookmark }) {
+            const [list, setList] = useState([]);
+            const [title, setTitle] = useState("");
+            const [type, setType] = useState("expense");
+            const [amount, setAmount] = useState("");
+            const [category, setCategory] = useState("R100%POSSIBLE");
+            const [fromAcc, setFromAcc] = useState("JAWAD AHMAD");
+            const [toAcc, setToAcc] = useState("ALBURAQ");
+            const [note, setNote] = useState("");
+
+            useEffect(() => {
+              if (open) setList(getBookmarks());
+            }, [open]);
+
+            if (!open) return null;
+
+            const addItem = (e) => {
+              e.preventDefault();
+              const amt = Number(amount);
+              if (!amt || amt <= 0) return;
+              const item = {
+                id: "bm_" + Date.now(),
+                title: title.trim() || note.trim() || category || type,
+                type,
+                amount: amt,
+                category: type === "transfer" ? "" : category,
+                from_account_name: type === "income" ? "" : fromAcc,
+                to_account_name: type === "expense" ? "" : toAcc,
+                note: note.trim() || title.trim()
+              };
+              const next = [item, ...list];
+              setList(next);
+              saveBookmarks(next);
+              setTitle("");
+              setAmount("");
+              setNote("");
+            };
+
+            const removeItem = (id) => {
+              const next = list.filter((x) => x.id !== id);
+              setList(next);
+              saveBookmarks(next);
+            };
+
+            const cats = type === "income" ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES;
+
+            return (
+              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+                <div className="bg-card text-foreground w-full max-w-md rounded-2xl p-4 space-y-3 border border-border max-h-[88vh] overflow-y-auto">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-base">Bookmarks · Quick Templates</strong>
+                    <button type="button" onClick={() => onOpenChange(false)}><X size={18} /></button>
+                  </div>
+
+                  <form onSubmit={addItem} className="bg-slate-50 border border-border rounded-xl p-2.5 space-y-2 text-xs">
+                    <div className="font-bold">New Bookmark</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {["expense", "income", "transfer"].map((t) => (
+                        <button key={t} type="button" onClick={() => setType(t)} className={`py-1.5 rounded-lg font-bold capitalize border ${type === t ? "bg-slate-900 text-white" : "bg-card border-border"}`}>
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Label (e.g. Lunch)" className="px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                      <input type="number" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (Rs)" className="px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                    </div>
+                    {type !== "transfer" && (
+                      <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-card">
+                        {cats.map((c) => <option key={c.category} value={c.category}>{c.category}</option>)}
+                      </select>
+                    )}
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {type !== "income" && (
+                        <select value={fromAcc} onChange={(e) => setFromAcc(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                          {(accounts.length ? accounts : [{ name: "JAWAD AHMAD" }]).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                        </select>
+                      )}
+                      {type !== "expense" && (
+                        <select value={toAcc} onChange={(e) => setToAcc(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                          {(accounts.length ? accounts : [{ name: "ALBURAQ" }]).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                        </select>
+                      )}
+                    </div>
+                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note..." className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                    <button type="submit" className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center gap-1">
+                      <Plus size={14} /> Save Bookmark
+                    </button>
+                  </form>
+
+                  <div className="space-y-1.5">
+                    {!list.length ? (
+                      <div className="text-xs text-muted-foreground text-center py-4">Koi bookmark save nahi hai.</div>
+                    ) : (
+                      list.map((bm) => (
+                        <div key={bm.id} className="border border-border rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs bg-card">
+                          <button type="button" onClick={() => { onUseBookmark && onUseBookmark(bm); onOpenChange(false); }} className="flex-1 text-left">
+                            <div className="font-bold text-sm">{bm.title}</div>
+                            <div className="text-muted-foreground">{bm.type} · {bm.category || `${bm.from_account_name} -> ${bm.to_account_name}`}</div>
+                          </button>
+                          <div className="font-extrabold">{formatRs(bm.amount)}</div>
+                          <button type="button" onClick={() => removeItem(bm.id)} className="p-1 text-red-600"><Trash2 size={15} /></button>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -628,28 +766,73 @@ jobs:
           EOF
 
           cat > src/components/mm/MMTotalView.jsx <<'EOF'
-          import React from "react";
+          import React, { useState, useEffect } from "react";
+          import { X } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { exportBackupJson } from "@/lib/driveSync";
+          import { getBudgets, saveBudgets } from "@/lib/mmSettings";
+
           export default function MMTotalView({ income = 0, expense = 0, transferTotal = 0, carryOver = 0, carryOverOn = false, onToggleCarryOver, accounts = [], balances = {}, year, month, onOpenConfig }) {
+            const [budgets, setBudgets] = useState(getBudgets());
+            const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+            const [draftBudget, setDraftBudget] = useState("");
+            const [draftCarryOn, setDraftCarryOn] = useState(carryOverOn);
+
+            const mNum = String((month ?? new Date().getMonth()) + 1).padStart(2, "0");
+            const yFull = year || new Date().getFullYear();
+            const budgetKey = `${yFull}-${mNum}`;
+
+            useEffect(() => {
+              setBudgets(getBudgets());
+            }, []);
+
+            const openBudgetModal = () => {
+              setDraftBudget(String(budgets[budgetKey] ?? ""));
+              setDraftCarryOn(carryOverOn);
+              setBudgetModalOpen(true);
+            };
+
+            const saveBudgetModal = (e) => {
+              e.preventDefault();
+              const num = Number(draftBudget);
+              const next = { ...budgets };
+              if (!isNaN(num) && num > 0) next[budgetKey] = num;
+              else delete next[budgetKey];
+              setBudgets(next);
+              saveBudgets(next);
+              if (onToggleCarryOver) onToggleCarryOver(draftCarryOn);
+              setBudgetModalOpen(false);
+            };
+
             const totalAccBalance = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
             const effectiveInc = income + (carryOverOn && carryOver > 0 ? carryOver : 0);
             const effectiveExp = expense + (carryOverOn && carryOver < 0 ? Math.abs(carryOver) : 0);
             const balance = effectiveInc - effectiveExp;
-            const lastDay = new Date(year || new Date().getFullYear(), (month ?? new Date().getMonth()) + 1, 0).getDate();
-            const mNum = String((month ?? new Date().getMonth()) + 1).padStart(2, "0");
-            const yShort = String(year || new Date().getFullYear()).slice(-2);
+            const monthlyBudget = Number(budgets[budgetKey]) || 0;
+            const remainingBudget = monthlyBudget - effectiveExp;
+            const lastDay = new Date(yFull, (month ?? new Date().getMonth()) + 1, 0).getDate();
+            const yShort = String(yFull).slice(-2);
+
             return (
               <div className="px-2.5 space-y-3 pb-24">
-                <div className="bg-card border border-border rounded-xl p-3 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="bg-card border border-border rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
                     <span className="text-sm font-extrabold">Budget</span>
+                    <button type="button" onClick={openBudgetModal} className="px-3 py-1.5 rounded-lg border border-border bg-slate-50 text-xs font-bold text-slate-600">
+                      Budget Setting &gt;
+                    </button>
                   </div>
-                  <button type="button" onClick={() => onOpenConfig && onOpenConfig()} className="px-3 py-1.5 rounded-lg border border-border bg-slate-50 text-xs font-bold text-slate-600">
-                    Budget Setting &gt;
-                  </button>
+                  {monthlyBudget > 0 && (
+                    <div className="text-xs flex justify-between border-t border-border pt-2">
+                      <span className="text-muted-foreground font-semibold">Budget: {formatRs(monthlyBudget)}</span>
+                      <span className="font-bold" style={{ color: remainingBudget >= 0 ? BLUE : CORAL }}>
+                        Remaining: {formatRs(remainingBudget)}
+                      </span>
+                    </div>
+                  )}
                 </div>
+
                 <div className="bg-card border border-border rounded-xl p-3 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between border-b border-border pb-2">
                     <span className="text-sm font-extrabold">Accounts</span>
@@ -688,9 +871,38 @@ jobs:
                     <span className="font-bold" style={{ color: balance >= 0 ? BLUE : CORAL }}>{formatRs(balance)}</span>
                   </div>
                 </div>
-                <button type="button" onClick={() => exportBackupJson()} className="w-full py-3 rounded-xl border border-border bg-card text-sm font-bold text-slate-800 shadow-sm">
-                  Save Local Backup (.json)
-                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => exportBackupJson()} className="py-3 rounded-xl border border-border bg-card text-xs font-bold text-slate-800 shadow-sm">
+                    Save Local Backup (.json)
+                  </button>
+                  <button type="button" onClick={() => onOpenConfig && onOpenConfig()} className="py-3 rounded-xl border border-border bg-card text-xs font-bold text-slate-800 shadow-sm">
+                    Configuration
+                  </button>
+                </div>
+
+                {budgetModalOpen && (
+                  <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <form onSubmit={saveBudgetModal} className="bg-card rounded-2xl p-4 w-full max-w-sm space-y-3 border border-border">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-base">Budget Setting ({mNum}/{yFull})</strong>
+                        <button type="button" onClick={() => setBudgetModalOpen(false)}><X size={18} /></button>
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold block mb-1">Monthly Expense Budget (Rs)</label>
+                        <input type="number" step="any" value={draftBudget} onChange={(e) => setDraftBudget(e.target.value)} placeholder="e.g. 50000" className="w-full px-3 py-2 rounded-xl border border-border bg-background text-sm" />
+                      </div>
+                      <label className="flex items-center justify-between text-xs font-bold py-1">
+                        <span>Carry-over on Total</span>
+                        <input type="checkbox" checked={draftCarryOn} onChange={(e) => setDraftCarryOn(e.target.checked)} />
+                      </label>
+                      <div className="flex gap-2 pt-1">
+                        <button type="button" onClick={() => setBudgetModalOpen(false)} className="flex-1 py-2 rounded-xl border border-border text-xs font-bold">Cancel</button>
+                        <button type="submit" className="flex-1 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Save</button>
+                      </div>
+                    </form>
+                  </div>
+                )}
               </div>
             );
           }
@@ -1597,7 +1809,9 @@ jobs:
             getSubcategoryEnabled,
             setSubcategoryEnabled,
             getTransferExpenseAccounts,
-            setTransferExpenseAccounts
+            setTransferExpenseAccounts,
+            getMonthStartDay,
+            setMonthStartDay
           } from "@/lib/mmSettings";
 
           const DEFAULT_GROUPS = [
@@ -1613,6 +1827,7 @@ jobs:
             const [carryOn, setCarryOn] = useState(getCarryOver());
             const [subOn, setSubOn] = useState(getSubcategoryEnabled());
             const [teAccounts, setTeAccounts] = useState(getTransferExpenseAccounts());
+            const [startDay, setStartDay] = useState(getMonthStartDay());
             const [localAccounts, setLocalAccounts] = useState(accounts);
             const [activeDialog, setActiveDialog] = useState(null);
 
@@ -1621,6 +1836,7 @@ jobs:
               setCarryOn(getCarryOver());
               setSubOn(getSubcategoryEnabled());
               setTeAccounts(getTransferExpenseAccounts());
+              setStartDay(getMonthStartDay());
               if (accounts && accounts.length > 0) {
                 setLocalAccounts(accounts);
               } else {
@@ -1670,6 +1886,14 @@ jobs:
               if (onSettingsChanged) onSettingsChanged();
             };
 
+            const applyStartDay = (val) => {
+              const d = Math.max(1, Math.min(28, Number(val) || 1));
+              setMonthStartDay(d);
+              setStartDay(d);
+              setActiveDialog(null);
+              if (onSettingsChanged) onSettingsChanged();
+            };
+
             const toggleTransferExpenseAccount = (accName) => {
               setTeAccounts((prev) => {
                 const exists = prev.includes(accName);
@@ -1699,6 +1923,10 @@ jobs:
                     <span>Main Currency Setting</span>
                     <span className="font-bold text-red-600">PKR (Rs)</span>
                   </div>
+                  <button type="button" onClick={() => setActiveDialog("monthStart")} className="w-full px-3 py-3 flex justify-between items-center text-left">
+                    <span>Month Start Date</span>
+                    <span className="font-bold text-red-600">Day {startDay}</span>
+                  </button>
                   <button type="button" onClick={() => setActiveDialog("carry")} className="w-full px-3 py-3 flex justify-between items-center text-left">
                     <span>Carry-over Setting</span>
                     <span className="font-bold text-red-600">{carryOn ? "ON" : "OFF"}</span>
@@ -1713,6 +1941,24 @@ jobs:
                     <span className="font-bold text-red-600 shrink-0">{teAccounts.length}</span>
                   </button>
                 </div>
+
+                {activeDialog === "monthStart" && (
+                  <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <div className="bg-card rounded-2xl p-4 w-full max-w-sm space-y-3 border border-border">
+                      <div className="flex items-center justify-between">
+                        <strong className="text-base">Month Start Date</strong>
+                        <button type="button" onClick={() => setActiveDialog(null)}><X size={18} /></button>
+                      </div>
+                      <div className="grid grid-cols-7 gap-1.5 text-xs font-bold">
+                        {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                          <button key={d} type="button" onClick={() => applyStartDay(d)} className={`py-2 rounded-lg border ${startDay === d ? "bg-slate-900 text-white" : "border-border"}`}>
+                            {d}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {activeDialog === "carry" && (
                   <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -1816,19 +2062,190 @@ jobs:
           }
           EOF
 
+          cat > src/components/mm/MMRecurringSheet.jsx <<'EOF'
+          import React, { useState, useEffect } from "react";
+          import { X, Plus, Play, Trash2 } from "lucide-react";
+          import { base44 } from "@/api/base44Client";
+          import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES, formatRs } from "@/lib/mmCategories";
+          import { buildTxFromRecurring, advanceDueDate } from "@/lib/mmRecurring";
+
+          export default function MMRecurringSheet({ open, onOpenChange, accounts = [], onApplied }) {
+            const [items, setItems] = useState([]);
+            const [label, setLabel] = useState("");
+            const [type, setType] = useState("expense");
+            const [amount, setAmount] = useState("");
+            const [category, setCategory] = useState("Shop Expense");
+            const [fromAcc, setFromAcc] = useState("JAWAD AHMAD");
+            const [toAcc, setToAcc] = useState("ALBURAQ");
+            const [frequency, setFrequency] = useState("monthly");
+            const [note, setNote] = useState("");
+            const [busy, setBusy] = useState(false);
+
+            const loadItems = async () => {
+              const rows = await base44.entities.MMRecurring.list("-created_date", 100);
+              setItems(Array.isArray(rows) ? rows : []);
+            };
+
+            useEffect(() => {
+              if (open) loadItems();
+            }, [open]);
+
+            if (!open) return null;
+
+            const createRule = async (e) => {
+              e.preventDefault();
+              const amt = Number(amount);
+              if (!amt || amt <= 0) return;
+              setBusy(true);
+              try {
+                await base44.entities.MMRecurring.create({
+                  label: label.trim() || note.trim() || category || type,
+                  type,
+                  amount: amt,
+                  category: type === "transfer" ? "" : category,
+                  from_account_name: type === "income" ? "" : fromAcc,
+                  to_account_name: type === "expense" ? "" : toAcc,
+                  frequency,
+                  interval: 1,
+                  note: note.trim() || label.trim(),
+                  next_date: new Date().toISOString()
+                });
+                setLabel("");
+                setAmount("");
+                setNote("");
+                await loadItems();
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const runNow = async (rule) => {
+              setBusy(true);
+              try {
+                const txPayload = buildTxFromRecurring(rule, new Date());
+                await base44.entities.MMTransaction.create(txPayload);
+                const nextDt = advanceDueDate(rule.next_date || new Date(), rule.frequency || "monthly", rule.interval || 1).toISOString();
+                await base44.entities.MMRecurring.update(rule.id, { next_date: nextDt });
+                await loadItems();
+                if (onApplied) await onApplied();
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const removeRule = async (id) => {
+              setBusy(true);
+              try {
+                await base44.entities.MMRecurring.delete(id);
+                await loadItems();
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const cats = type === "income" ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES;
+
+            return (
+              <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+                <div className="bg-card text-foreground w-full max-w-md rounded-2xl p-4 space-y-3 border border-border max-h-[88vh] overflow-y-auto">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-base">Repeat / Recurring</strong>
+                    <button type="button" onClick={() => onOpenChange(false)}><X size={18} /></button>
+                  </div>
+
+                  <form onSubmit={createRule} className="bg-slate-50 border border-border rounded-xl p-2.5 space-y-2 text-xs">
+                    <div className="font-bold">New Repeat Rule</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {["expense", "income", "transfer"].map((t) => (
+                        <button key={t} type="button" onClick={() => setType(t)} className={`py-1.5 rounded-lg font-bold capitalize border ${type === t ? "bg-slate-900 text-white" : "bg-card border-border"}`}>
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Title (e.g. Shop Rent)" className="px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                      <input type="number" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (Rs)" className="px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {type !== "transfer" ? (
+                        <select value={category} onChange={(e) => setCategory(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                          {cats.map((c) => <option key={c.category} value={c.category}>{c.category}</option>)}
+                        </select>
+                      ) : <div />}
+                      <select value={frequency} onChange={(e) => setFrequency(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {type !== "income" && (
+                        <select value={fromAcc} onChange={(e) => setFromAcc(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                          {(accounts.length ? accounts : [{ name: "JAWAD AHMAD" }]).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                        </select>
+                      )}
+                      {type !== "expense" && (
+                        <select value={toAcc} onChange={(e) => setToAcc(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-card">
+                          {(accounts.length ? accounts : [{ name: "ALBURAQ" }]).map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+                        </select>
+                      )}
+                    </div>
+                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note..." className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-card" />
+                    <button type="submit" disabled={busy} className="w-full py-2 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center gap-1">
+                      <Plus size={14} /> Add Repeat Rule
+                    </button>
+                  </form>
+
+                  <div className="space-y-1.5">
+                    {!items.length ? (
+                      <div className="text-xs text-muted-foreground text-center py-4">Koi repeat rule nahi hai.</div>
+                    ) : (
+                      items.map((r) => (
+                        <div key={r.id} className="border border-border rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs bg-card">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-sm truncate">{r.label || r.note || r.category}</div>
+                            <div className="text-muted-foreground">{r.frequency} · {formatRs(r.amount)}</div>
+                          </div>
+                          <button type="button" disabled={busy} onClick={() => runNow(r)} className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold flex items-center gap-1">
+                            <Play size={12} /> Post
+                          </button>
+                          <button type="button" disabled={busy} onClick={() => removeRule(r.id)} className="p-1.5 text-red-600">
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
           cat > src/components/mm/MMMoreView.jsx <<'EOF'
           import React, { useState } from "react";
           import MMConfigPage from "./MMConfigPage";
+          import MMRecurringSheet from "./MMRecurringSheet";
+          import BookmarksSheet from "./BookmarksSheet";
           import { getTransferExpenseAccounts } from "@/lib/mmSettings";
 
-          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver, onSettingsChanged, accounts = [] }) {
+          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver, onSettingsChanged, accounts = [], onUseBookmark, onApplied }) {
             const [configOpen, setConfigOpen] = useState(false);
+            const [repeatOpen, setRepeatOpen] = useState(false);
+            const [bookmarksOpen, setBookmarksOpen] = useState(false);
             const teCount = getTransferExpenseAccounts().length;
+
             return (
               <div className="px-2.5 space-y-2 pb-24">
                 <button type="button" onClick={() => setConfigOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold flex items-center justify-between">
                   <span>Configuration (Carry-over, Subcategory & Transfer-Expense)</span>
                   <span className="text-xs text-red-600">{teCount}</span>
+                </button>
+                <button type="button" onClick={() => setRepeatOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
+                  Repeat / Recurring Transactions
+                </button>
+                <button type="button" onClick={() => setBookmarksOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
+                  Bookmarks · Quick Entry
                 </button>
                 <button type="button" onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)} className="w-full flex items-center justify-between bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   <span>Carry-over · بقیہ</span>
@@ -1841,6 +2258,8 @@ jobs:
                   Accounts & Balances
                 </button>
                 <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={onSettingsChanged} accounts={accounts} />
+                <MMRecurringSheet open={repeatOpen} onOpenChange={setRepeatOpen} accounts={accounts} onApplied={onApplied} />
+                <BookmarksSheet open={bookmarksOpen} onOpenChange={setBookmarksOpen} accounts={accounts} onUseBookmark={onUseBookmark} />
               </div>
             );
           }
@@ -2348,6 +2767,7 @@ jobs:
           import MMTopTabs from "@/components/mm/MMTopTabs";
           import MMFilterSheet from "@/components/mm/MMFilterSheet";
           import MMConfigPage from "@/components/mm/MMConfigPage";
+          import BookmarksSheet from "@/components/mm/BookmarksSheet";
           import { getMonthStartDay, getCarryOver, setCarryOver, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
 
           export default function MoneyManager() {
@@ -2364,10 +2784,12 @@ jobs:
             const [loading, setLoading] = useState(true);
             const [showAdd, setShowAdd] = useState(false);
             const [editTx, setEditTx] = useState(null);
+            const [prefillTx, setPrefillTx] = useState(null);
             const [search, setSearch] = useState("");
             const [showSearch, setShowSearch] = useState(false);
             const [filterOpen, setFilterOpen] = useState(false);
             const [configOpen, setConfigOpen] = useState(false);
+            const [bookmarksOpen, setBookmarksOpen] = useState(false);
             const [filter, setFilter] = useState(null);
             const [carryOver, setCarryOverVal] = useState(0);
             const [carryOverOn, setCarryOverOnState] = useState(getCarryOver());
@@ -2378,7 +2800,7 @@ jobs:
 
             const { start: rangeStartDate, end: rangeEndDate } = useMemo(
               () => computeRange(rangeType, anchorDate, customStart, customEnd, getMonthStartDay()),
-              [rangeType, anchorDate, customStart, customEnd]
+              [rangeType, anchorDate, customStart, customEnd, settingsTick]
             );
             const rangeStart = rangeStartDate.toISOString();
             const rangeEnd = rangeEndDate.toISOString();
@@ -2468,6 +2890,7 @@ jobs:
             const reloadAll = async () => {
               setShowAdd(false);
               setEditTx(null);
+              setPrefillTx(null);
               const accts = await loadAccounts();
               await Promise.all([loadBalances(accts), loadRangeData(), loadCarryOver()]);
             };
@@ -2540,6 +2963,19 @@ jobs:
               setCarryOverOnState(nextVal);
             };
 
+            const handleUseBookmark = (bm) => {
+              setEditTx(null);
+              setPrefillTx({
+                type: bm.type,
+                amount: bm.amount,
+                category: bm.category,
+                from_account_name: bm.from_account_name,
+                to_account_name: bm.to_account_name,
+                note: bm.note
+              });
+              setShowAdd(true);
+            };
+
             const onMoreAction = (key) => {
               if (key === "backup") {
                 if (typeof window.__jlcOpenBackup === "function") {
@@ -2570,6 +3006,7 @@ jobs:
                     lockType={nav === "trans"}
                     onToggleSearch={() => { setNav("trans"); setTopTab("daily"); setShowSearch((s) => !s); }}
                     onOpenFilter={() => setFilterOpen(true)}
+                    onOpenBookmarks={() => setBookmarksOpen(true)}
                     hasActiveFilter={Boolean(filter?.categories?.length || filter?.accounts?.length || filter?.type)}
                   />
                   {showSearch && (
@@ -2624,7 +3061,7 @@ jobs:
                         <MMDailyLedger
                           key={`daily-${settingsTick}`}
                           transactions={transactions}
-                          onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }}
+                          onEdit={(tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); }}
                           search={search}
                           filter={filter}
                           carryOver={carryOver}
@@ -2634,7 +3071,7 @@ jobs:
                         />
                       )}
                       {nav === "trans" && topTab === "calendar" && (
-                        <MMCalendarView key={`cal-${settingsTick}`} transactions={transactions} year={year} month={month} onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }} />
+                        <MMCalendarView key={`cal-${settingsTick}`} transactions={transactions} year={year} month={month} onEdit={(tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); }} />
                       )}
                       {nav === "trans" && topTab === "monthly" && (
                         <MMMonthlyView key={`mon-${settingsTick}`} transactions={yearTransactions} year={year} setAnchorDate={setAnchorDate} onOpenMonth={() => { setRangeType("monthly"); setTopTab("daily"); }} />
@@ -2665,7 +3102,7 @@ jobs:
                           transactions={yearTransactions}
                           year={year}
                           month={month}
-                          onEditTx={(tx) => { setEditTx(tx); setShowAdd(true); }}
+                          onEditTx={(tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); }}
                         />
                       )}
                       {nav === "accounts" && (
@@ -2675,7 +3112,7 @@ jobs:
                           balances={balances}
                           transactions={yearTransactions}
                           onReload={reloadAll}
-                          onEditTx={(tx) => { setEditTx(tx); setShowAdd(true); }}
+                          onEditTx={(tx) => { setEditTx(tx); setPrefillTx(null); setShowAdd(true); }}
                         />
                       )}
                       {nav === "more" && (
@@ -2685,6 +3122,8 @@ jobs:
                           onToggleCarryOver={handleToggleCarryOver}
                           onSettingsChanged={handleSettingsChanged}
                           accounts={accounts}
+                          onUseBookmark={handleUseBookmark}
+                          onApplied={reloadAll}
                         />
                       )}
                     </>
@@ -2693,7 +3132,7 @@ jobs:
 
                 <button
                   type="button"
-                  onClick={() => { setEditTx(null); setShowAdd(true); }}
+                  onClick={() => { setEditTx(null); setPrefillTx(null); setShowAdd(true); }}
                   className="fixed right-4 bottom-20 z-40 w-14 h-14 rounded-full text-white flex items-center justify-center shadow-xl"
                   style={{ background: CORAL }}
                   title="Add Transaction"
@@ -2702,9 +3141,10 @@ jobs:
                 </button>
 
                 <MMBottomNav value={nav} onChange={(v) => setNav(v)} />
-                <AddTransactionSheet open={showAdd} onOpenChange={setShowAdd} accounts={accounts} onSaved={reloadAll} editTx={editTx} />
+                <AddTransactionSheet open={showAdd} onOpenChange={setShowAdd} accounts={accounts} onSaved={reloadAll} editTx={editTx} prefillTx={prefillTx} />
                 <MMFilterSheet open={filterOpen} onOpenChange={setFilterOpen} transactions={transactions} accounts={accounts} activeFilter={filter} onApplyFilter={(f) => setFilter(f)} />
                 <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={handleSettingsChanged} accounts={accounts} />
+                <BookmarksSheet open={bookmarksOpen} onOpenChange={setBookmarksOpen} accounts={accounts} onUseBookmark={handleUseBookmark} />
               </div>
             );
           }
