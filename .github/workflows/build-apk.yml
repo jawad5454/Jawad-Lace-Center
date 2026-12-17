@@ -137,6 +137,8 @@ jobs:
           const SUBCAT_KEY = "mm_subcategory_enabled";
           const CARRY_KEY = "mm_carry_over";
           const MONTH_START_KEY = "mm_month_start_day";
+          const TRANSFER_EXP_KEY = "mm_transfer_exp_accts";
+
           export function getMonthStartDay() {
             try { return Number(localStorage.getItem(MONTH_START_KEY)) || 1; } catch { return 1; }
           }
@@ -168,7 +170,16 @@ jobs:
             try { localStorage.setItem(SUBCAT_KEY, val ? "1" : "0"); } catch {}
           }
           export function getTransferExpenseAccounts() {
-            try { return JSON.parse(localStorage.getItem("mm_transfer_exp_accts") || "[]"); } catch { return []; }
+            try {
+              const parsed = JSON.parse(localStorage.getItem(TRANSFER_EXP_KEY) || "[]");
+              return Array.isArray(parsed) ? parsed : [];
+            } catch { return []; }
+          }
+          export function setTransferExpenseAccounts(list) {
+            try {
+              const clean = Array.from(new Set((Array.isArray(list) ? list : []).filter(Boolean)));
+              localStorage.setItem(TRANSFER_EXP_KEY, JSON.stringify(clean));
+            } catch {}
           }
           export function getEffectiveTxType(tx, transferExpenseAccounts = []) {
             if (tx?.type === "transfer") {
@@ -283,8 +294,10 @@ jobs:
           import React, { useMemo } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
           export default function MMDailyLedger({ transactions = [], onEdit, hasMore, loadingMore, onLoadMore, search = "", filter = null, carryOver = 0, carryOverOn = true, year, month }) {
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
             const grouped = useMemo(() => {
               const q = search.trim().toLowerCase();
               const list = transactions.filter((t) => {
@@ -315,12 +328,13 @@ jobs:
                   };
                 }
                 const amt = Number(tx.amount) || 0;
-                if (tx.type === "income") map[key].income += amt;
-                if (tx.type === "expense") map[key].expense += amt;
+                const eff = getEffectiveTxType(tx, teAccounts);
+                if (eff === "income") map[key].income += amt;
+                if (eff === "expense") map[key].expense += amt;
                 map[key].items.push(tx);
               });
               return Object.values(map).sort((a, b) => (a.key < b.key ? 1 : -1));
-            }, [transactions, search, filter]);
+            }, [transactions, search, filter, teAccounts]);
 
             const showCarryLine = carryOverOn && Number(carryOver) !== 0;
             const mmLabel = `${String((month ?? new Date().getMonth()) + 1).padStart(2, "0")}.${year ?? new Date().getFullYear()}`;
@@ -366,14 +380,16 @@ jobs:
                       </div>
                       <div className="divide-y divide-border">
                         {g.items.map((tx) => {
-                          const isInc = tx.type === "income";
-                          const isTr = tx.type === "transfer";
-                          const accLine = isTr ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}` : (tx.from_account_name || tx.to_account_name || "");
+                          const eff = getEffectiveTxType(tx, teAccounts);
+                          const isInc = eff === "income";
+                          const isExp = eff === "expense";
+                          const isTr = !isInc && !isExp;
+                          const accLine = tx.type === "transfer" ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}` : (tx.from_account_name || tx.to_account_name || "");
                           return (
                             <button key={tx.id} type="button" onClick={() => onEdit && onEdit(tx)} className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 active:bg-slate-50">
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-500">{tx.category || tx.type}</span>
+                                  <span className="text-xs font-bold text-slate-500">{tx.category || (tx.type === "transfer" ? "Transfer" : tx.type)}</span>
                                   {tx.subcategory && <span className="text-[11px] text-muted-foreground truncate">· {tx.subcategory}</span>}
                                 </div>
                                 <div className="text-sm font-semibold text-slate-900 truncate">{tx.note || tx.detail || tx.category || tx.type}</div>
@@ -403,9 +419,11 @@ jobs:
           import React, { useMemo, useState } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           const DAYS = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"];
           export default function MMCalendarView({ transactions = [], year, month, onEdit }) {
             const [selectedDay, setSelectedDay] = useState(null);
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
             const { cells, byDay } = useMemo(() => {
               const firstJsDay = new Date(year, month, 1).getDay();
               const satOffset = (firstJsDay + 1) % 7;
@@ -418,8 +436,9 @@ jobs:
                 const day = d.getDate();
                 if (!map[day]) map[day] = { income: 0, expense: 0, items: [] };
                 const amt = Number(tx.amount) || 0;
-                if (tx.type === "income") map[day].income += amt;
-                if (tx.type === "expense") map[day].expense += amt;
+                const eff = getEffectiveTxType(tx, teAccounts);
+                if (eff === "income") map[day].income += amt;
+                if (eff === "expense") map[day].expense += amt;
                 map[day].items.push(tx);
               });
               const arr = [];
@@ -434,7 +453,7 @@ jobs:
                 arr.push({ day: nextD++, inMonth: false });
               }
               return { cells: arr, byDay: map };
-            }, [transactions, year, month]);
+            }, [transactions, year, month, teAccounts]);
 
             const activeItems = selectedDay ? (byDay[selectedDay]?.items || []) : [];
             return (
@@ -483,12 +502,15 @@ jobs:
                     {!activeItems.length ? (
                       <div className="text-xs text-muted-foreground">No transactions on this day.</div>
                     ) : (
-                      activeItems.map((tx) => (
-                        <button key={tx.id} type="button" onClick={() => onEdit && onEdit(tx)} className="w-full flex justify-between text-xs py-1.5 border-t border-border">
-                          <span className="font-semibold truncate">{tx.note || tx.category || tx.type}</span>
-                          <span className="font-bold" style={{ color: tx.type === "income" ? BLUE : CORAL }}>{formatRs(tx.amount)}</span>
-                        </button>
-                      ))
+                      activeItems.map((tx) => {
+                        const eff = getEffectiveTxType(tx, teAccounts);
+                        return (
+                          <button key={tx.id} type="button" onClick={() => onEdit && onEdit(tx)} className="w-full flex justify-between text-xs py-1.5 border-t border-border">
+                            <span className="font-semibold truncate">{tx.note || tx.category || tx.type}</span>
+                            <span className="font-bold" style={{ color: eff === "income" ? BLUE : eff === "expense" ? CORAL : "#334155" }}>{formatRs(tx.amount)}</span>
+                          </button>
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -501,9 +523,11 @@ jobs:
           import React, { useMemo, useState } from "react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
+          import { getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
           export default function MMMonthlyView({ transactions = [], year, setAnchorDate, onOpenMonth }) {
             const [showWeeksOfCurrent, setShowWeeksOfCurrent] = useState(true);
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
             const rows = useMemo(() => {
               const byMonth = Array.from({ length: 12 }, (_, m) => ({
                 monthIndex: m,
@@ -517,8 +541,9 @@ jobs:
                 if (isNaN(d.getTime()) || d.getFullYear() !== year) return;
                 const m = d.getMonth();
                 const amt = Number(tx.amount) || 0;
-                if (tx.type === "income") byMonth[m].income += amt;
-                if (tx.type === "expense") byMonth[m].expense += amt;
+                const eff = getEffectiveTxType(tx, teAccounts);
+                if (eff === "income") byMonth[m].income += amt;
+                if (eff === "expense") byMonth[m].expense += amt;
               });
               const now = new Date();
               const curM = year === now.getFullYear() ? now.getMonth() : 11;
@@ -549,8 +574,9 @@ jobs:
                         const day = d.getDate();
                         if (day >= w.s && day <= w.e) {
                           const amt = Number(tx.amount) || 0;
-                          if (tx.type === "income") wInc += amt;
-                          if (tx.type === "expense") wExp += amt;
+                          const eff = getEffectiveTxType(tx, teAccounts);
+                          if (eff === "income") wInc += amt;
+                          if (eff === "expense") wExp += amt;
                         }
                       }
                     });
@@ -567,7 +593,7 @@ jobs:
                 }
               }
               return out;
-            }, [transactions, year, showWeeksOfCurrent]);
+            }, [transactions, year, showWeeksOfCurrent, teAccounts]);
 
             return (
               <div className="px-2.5 space-y-1.5 pb-24">
@@ -606,7 +632,7 @@ jobs:
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { exportBackupJson } from "@/lib/driveSync";
-          export default function MMTotalView({ income = 0, expense = 0, carryOver = 0, carryOverOn = false, onToggleCarryOver, accounts = [], balances = {}, year, month, onOpenConfig }) {
+          export default function MMTotalView({ income = 0, expense = 0, transferTotal = 0, carryOver = 0, carryOverOn = false, onToggleCarryOver, accounts = [], balances = {}, year, month, onOpenConfig }) {
             const totalAccBalance = accounts.reduce((s, a) => s + (Number(balances[a.name] ?? a.starting_balance) || 0), 0);
             const effectiveInc = income + (carryOverOn && carryOver > 0 ? carryOver : 0);
             const effectiveExp = expense + (carryOverOn && carryOver < 0 ? Math.abs(carryOver) : 0);
@@ -645,7 +671,7 @@ jobs:
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground font-semibold">Transfer (JAWAD AHMAD, Accounts'n )</span>
-                    <span className="font-bold">{formatRs(0)}</span>
+                    <span className="font-bold">{formatRs(transferTotal)}</span>
                   </div>
                   <div className="flex justify-between border-t border-border pt-2">
                     <span className="text-muted-foreground">Carry-over ({carryOverOn ? "ON" : "OFF"})</span>
@@ -956,6 +982,7 @@ jobs:
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
           import { base44 } from "@/api/base44Client";
+          import { getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           import MMAccountDetail from "./MMAccountDetail";
           const GROUP_ORDER = [
             "JAWAD AHMAD",
@@ -973,6 +1000,7 @@ jobs:
             const [newStart, setNewStart] = useState("0");
             const [adding, setAdding] = useState(false);
             const [activeBarIdx, setActiveBarIdx] = useState(2);
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
 
             const { assets, liabilities, total, groupedList } = useMemo(() => {
               let aSum = 0;
@@ -1011,13 +1039,14 @@ jobs:
                   const d = new Date(tx.date);
                   if (!isNaN(d.getTime()) && d.getFullYear() === yr && d.getMonth() === mIndex) {
                     const amt = Number(tx.amount) || 0;
-                    if (tx.type === "income") inc += amt;
-                    if (tx.type === "expense") exp += amt;
+                    const eff = getEffectiveTxType(tx, teAccounts);
+                    if (eff === "income") inc += amt;
+                    if (eff === "expense") exp += amt;
                   }
                 });
                 return { label: mLabel, inc, exp, bal: total };
               });
-            }, [transactions, total]);
+            }, [transactions, total, teAccounts]);
 
             const createAcc = async (e) => {
               e.preventDefault();
@@ -1195,22 +1224,30 @@ jobs:
           import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
-          import { getSubcategoryEnabled } from "@/lib/mmSettings";
+          import { getSubcategoryEnabled, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
           export default function MMCategoryDetail({ category, type = "expense", transactions = [], year, month, onBack, onEditTx }) {
             const [selectedSub, setSelectedSub] = useState("ALL");
             const [curYear, setCurYear] = useState(year || new Date().getFullYear());
             const [curMonth, setCurMonth] = useState(month ?? new Date().getMonth());
             const subEnabled = getSubcategoryEnabled();
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
             const isInc = type === "income";
             const accent = isInc ? BLUE : CORAL;
+
+            const matchesCategory = (tx) => {
+              const eff = getEffectiveTxType(tx, teAccounts);
+              if (eff !== type) return false;
+              const catLabel = tx.category || (tx.type === "transfer" ? (eff === "expense" ? "Transfer Expense" : "Transfer Income") : "Uncategorized");
+              return catLabel === category || tx.category === category;
+            };
 
             const monthTx = useMemo(() => {
               return transactions.filter((tx) => {
                 const d = new Date(tx.date);
-                return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth && tx.category === category;
+                return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === curMonth && matchesCategory(tx);
               });
-            }, [transactions, curYear, curMonth, category]);
+            }, [transactions, curYear, curMonth, category, type, teAccounts]);
 
             const totalBal = useMemo(
               () => monthTx.reduce((s, t) => s + (Number(t.amount) || 0), 0),
@@ -1221,7 +1258,7 @@ jobs:
               if (!subEnabled) return [];
               const map = {};
               monthTx.forEach((t) => {
-                const sub = t.subcategory || "General";
+                const sub = t.subcategory || (t.type === "transfer" ? `${t.from_account_name || ""} -> ${t.to_account_name || ""}` : "General");
                 map[sub] = (map[sub] || 0) + (Number(t.amount) || 0);
               });
               return Object.entries(map)
@@ -1231,7 +1268,10 @@ jobs:
 
             const visibleTx = useMemo(() => {
               if (selectedSub === "ALL" || !subEnabled) return monthTx;
-              return monthTx.filter((t) => (t.subcategory || "General") === selectedSub);
+              return monthTx.filter((t) => {
+                const sub = t.subcategory || (t.type === "transfer" ? `${t.from_account_name || ""} -> ${t.to_account_name || ""}` : "General");
+                return sub === selectedSub;
+              });
             }, [monthTx, selectedSub, subEnabled]);
 
             const trendSeries = useMemo(() => {
@@ -1239,12 +1279,12 @@ jobs:
                 const sum = transactions
                   .filter((t) => {
                     const d = new Date(t.date);
-                    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === m && t.category === category;
+                    return !isNaN(d.getTime()) && d.getFullYear() === curYear && d.getMonth() === m && matchesCategory(t);
                   })
                   .reduce((s, t) => s + (Number(t.amount) || 0), 0);
                 return { label: MONTHS[m], sum };
               });
-            }, [transactions, curYear, category]);
+            }, [transactions, curYear, category, type, teAccounts]);
 
             const maxTrend = Math.max(1, ...trendSeries.map((x) => x.sum));
             return (
@@ -1305,7 +1345,7 @@ jobs:
                   {visibleTx.map((tx) => (
                     <button key={tx.id} type="button" onClick={() => onEditTx && onEditTx(tx)} className="w-full bg-card border border-border rounded-xl p-2.5 flex justify-between text-xs text-left">
                       <div>
-                        <div className="font-bold">{tx.note || tx.subcategory || tx.category}</div>
+                        <div className="font-bold">{tx.note || tx.subcategory || tx.category || (tx.type === "transfer" ? `${tx.from_account_name || ""} -> ${tx.to_account_name || ""}` : "")}</div>
                         <div className="text-[11px] text-muted-foreground">{String(tx.date || "").slice(0, 10)}</div>
                       </div>
                       <span className="font-extrabold" style={{ color: accent }}>{formatRs(tx.amount)}</span>
@@ -1394,7 +1434,7 @@ jobs:
           import { X } from "lucide-react";
           import { formatRs } from "@/lib/mmCategories";
           import { CORAL, BLUE } from "@/lib/mmTheme";
-          import { getEffectiveExpenseCategories, getEffectiveIncomeCategories } from "@/lib/mmSettings";
+          import { getEffectiveExpenseCategories, getEffectiveIncomeCategories, getTransferExpenseAccounts, getEffectiveTxType } from "@/lib/mmSettings";
           export default function MMFilterSheet({ open, onOpenChange, transactions = [], accounts = [], activeFilter, onApplyFilter }) {
             const [tab, setTab] = useState("account");
             const [selCats, setSelCats] = useState(activeFilter?.categories || []);
@@ -1402,6 +1442,7 @@ jobs:
             const [expandedCat, setExpandedCat] = useState("R50%POSSIBLE");
             const expCats = useMemo(() => getEffectiveExpenseCategories(), []);
             const incCats = useMemo(() => getEffectiveIncomeCategories(), []);
+            const teAccounts = useMemo(() => getTransferExpenseAccounts(), []);
             if (!open) return null;
 
             const toggleCat = (name) => {
@@ -1415,8 +1456,8 @@ jobs:
               const accOk = selAccs.length === 0 || selAccs.includes(tx.from_account_name) || selAccs.includes(tx.to_account_name);
               return catOk && accOk;
             });
-            const incSum = matched.filter((t) => t.type === "income").reduce((s, t) => s + (Number(t.amount) || 0), 0);
-            const expSum = matched.filter((t) => t.type === "expense").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+            const incSum = matched.filter((t) => getEffectiveTxType(t, teAccounts) === "income").reduce((s, t) => s + (Number(t.amount) || 0), 0);
+            const expSum = matched.filter((t) => getEffectiveTxType(t, teAccounts) === "expense").reduce((s, t) => s + (Number(t.amount) || 0), 0);
             const netSum = incSum - expSum;
 
             const accGroups = {};
@@ -1547,13 +1588,72 @@ jobs:
           EOF
 
           cat > src/components/mm/MMConfigPage.jsx <<'EOF'
-          import React, { useState } from "react";
+          import React, { useState, useEffect, useMemo } from "react";
           import { ArrowLeft, X, Check } from "lucide-react";
-          import { getCarryOver, setCarryOver, getSubcategoryEnabled, setSubcategoryEnabled } from "@/lib/mmSettings";
-          export default function MMConfigPage({ open, onOpenChange, onSettingsChanged }) {
+          import { base44 } from "@/api/base44Client";
+          import {
+            getCarryOver,
+            setCarryOver,
+            getSubcategoryEnabled,
+            setSubcategoryEnabled,
+            getTransferExpenseAccounts,
+            setTransferExpenseAccounts
+          } from "@/lib/mmSettings";
+
+          const DEFAULT_GROUPS = [
+            "JAWAD AHMAD",
+            "AL BURAQ LACE CENTER",
+            "FINANCIAL ACCOUNT'S",
+            "Loan",
+            "Overdrafts",
+            "SAVING'S"
+          ];
+
+          export default function MMConfigPage({ open, onOpenChange, onSettingsChanged, accounts = [] }) {
             const [carryOn, setCarryOn] = useState(getCarryOver());
             const [subOn, setSubOn] = useState(getSubcategoryEnabled());
+            const [teAccounts, setTeAccounts] = useState(getTransferExpenseAccounts());
+            const [localAccounts, setLocalAccounts] = useState(accounts);
             const [activeDialog, setActiveDialog] = useState(null);
+
+            useEffect(() => {
+              if (!open) return;
+              setCarryOn(getCarryOver());
+              setSubOn(getSubcategoryEnabled());
+              setTeAccounts(getTransferExpenseAccounts());
+              if (accounts && accounts.length > 0) {
+                setLocalAccounts(accounts);
+              } else {
+                base44.entities.MMAccount.list("sort_order", 200).then((rows) => {
+                  if (Array.isArray(rows)) setLocalAccounts(rows);
+                }).catch(() => {});
+              }
+            }, [open, accounts]);
+
+            const groupedAccounts = useMemo(() => {
+              const map = {};
+              (localAccounts || []).forEach((acc) => {
+                const name = String(acc?.name || "").trim();
+                if (!name) return;
+                const grp = String(acc?.group_name || "JAWAD AHMAD").trim() || "JAWAD AHMAD";
+                if (!map[grp]) map[grp] = [];
+                if (!map[grp].some((x) => x.name === name)) {
+                  map[grp].push({ id: acc.id || name, name, group_name: grp });
+                }
+              });
+              const ordered = [];
+              DEFAULT_GROUPS.forEach((g) => {
+                if (map[g]?.length) {
+                  ordered.push([g, map[g]]);
+                  delete map[g];
+                }
+              });
+              Object.entries(map).forEach(([g, list]) => {
+                if (list?.length) ordered.push([g, list]);
+              });
+              return ordered;
+            }, [localAccounts]);
+
             if (!open) return null;
 
             const applyCarry = (val) => {
@@ -1562,11 +1662,22 @@ jobs:
               setActiveDialog(null);
               if (onSettingsChanged) onSettingsChanged();
             };
+
             const applySub = (val) => {
               setSubcategoryEnabled(val);
               setSubOn(val);
               setActiveDialog(null);
               if (onSettingsChanged) onSettingsChanged();
+            };
+
+            const toggleTransferExpenseAccount = (accName) => {
+              setTeAccounts((prev) => {
+                const exists = prev.includes(accName);
+                const next = exists ? prev.filter((x) => x !== accName) : [...prev, accName];
+                setTransferExpenseAccounts(next);
+                if (onSettingsChanged) onSettingsChanged();
+                return next;
+              });
             };
 
             return (
@@ -1575,12 +1686,14 @@ jobs:
                   <button type="button" onClick={() => onOpenChange(false)} className="p-1"><ArrowLeft size={18} /></button>
                   <strong className="text-base">Configuration</strong>
                 </div>
+
                 <div className="divide-y divide-border bg-card text-sm">
                   <div className="px-3 py-2 text-xs font-bold text-muted-foreground bg-slate-50">Category/Repeat</div>
                   <button type="button" onClick={() => setActiveDialog("sub")} className="w-full px-3 py-3 flex justify-between items-center text-left">
                     <span>Subcategory</span>
                     <span className="font-bold text-red-600">{subOn ? "ON" : "OFF"}</span>
                   </button>
+
                   <div className="px-3 py-2 text-xs font-bold text-muted-foreground bg-slate-50">Configuration</div>
                   <div className="px-3 py-3 flex justify-between items-center">
                     <span>Main Currency Setting</span>
@@ -1589,6 +1702,15 @@ jobs:
                   <button type="button" onClick={() => setActiveDialog("carry")} className="w-full px-3 py-3 flex justify-between items-center text-left">
                     <span>Carry-over Setting</span>
                     <span className="font-bold text-red-600">{carryOn ? "ON" : "OFF"}</span>
+                  </button>
+                  <button type="button" onClick={() => setActiveDialog("transferExpense")} className="w-full px-3 py-3 flex justify-between items-center text-left">
+                    <div>
+                      <div>Transfer-Expense setting</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5">
+                        {teAccounts.length ? teAccounts.join(", ") : "None selected"}
+                      </div>
+                    </div>
+                    <span className="font-bold text-red-600 shrink-0">{teAccounts.length}</span>
                   </button>
                 </div>
 
@@ -1639,6 +1761,56 @@ jobs:
                     </div>
                   </div>
                 )}
+
+                {activeDialog === "transferExpense" && (
+                  <div className="fixed inset-0 z-50 bg-background overflow-y-auto pb-20">
+                    <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border sticky top-0 z-10">
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => setActiveDialog(null)} className="p-1"><ArrowLeft size={18} /></button>
+                        <strong className="text-base">Transfer-Expense setting</strong>
+                      </div>
+                      <button type="button" onClick={() => setActiveDialog(null)} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                        Done
+                      </button>
+                    </div>
+
+                    <div className="p-3 bg-card border-b border-border text-xs text-muted-foreground leading-relaxed">
+                      Amount transferred from the regular account to the selected account is shown as an expense on the Trans tab and the Stats tab. This is a feature that displays the transferred amount as an expense to the accounts that are difficult to liquidate, such as savings, investments, loans, and insurance. This is not applicable to cash/bank/card/check card account groups. The transferred amount from the selected account to the regular account will be displayed as an income.
+                    </div>
+
+                    {groupedAccounts.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-muted-foreground bg-card">
+                        Koi account nahi mila. Pehle Accounts ya Backup se account add karein.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-border bg-card">
+                        {groupedAccounts.map(([grpName, items]) => (
+                          <div key={grpName}>
+                            <div className="px-3 py-2 text-xs font-bold text-muted-foreground bg-slate-50 uppercase">
+                              {grpName}
+                            </div>
+                            <div className="divide-y divide-border">
+                              {items.map((acc) => {
+                                const checked = teAccounts.includes(acc.name);
+                                return (
+                                  <button
+                                    key={acc.id}
+                                    type="button"
+                                    onClick={() => toggleTransferExpenseAccount(acc.name)}
+                                    className="w-full px-3 py-3 flex items-center justify-between text-left text-sm font-semibold active:bg-slate-50"
+                                  >
+                                    <span>{acc.name}</span>
+                                    {checked && <Check size={18} className="text-slate-900 stroke-[2.5]" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           }
@@ -1647,12 +1819,16 @@ jobs:
           cat > src/components/mm/MMMoreView.jsx <<'EOF'
           import React, { useState } from "react";
           import MMConfigPage from "./MMConfigPage";
-          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver, onSettingsChanged }) {
+          import { getTransferExpenseAccounts } from "@/lib/mmSettings";
+
+          export default function MMMoreView({ onAction, carryOverOn, onToggleCarryOver, onSettingsChanged, accounts = [] }) {
             const [configOpen, setConfigOpen] = useState(false);
+            const teCount = getTransferExpenseAccounts().length;
             return (
               <div className="px-2.5 space-y-2 pb-24">
-                <button type="button" onClick={() => setConfigOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold">
-                  Configuration (Carry-over & Subcategory)
+                <button type="button" onClick={() => setConfigOpen(true)} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold flex items-center justify-between">
+                  <span>Configuration (Carry-over, Subcategory & Transfer-Expense)</span>
+                  <span className="text-xs text-red-600">{teCount}</span>
                 </button>
                 <button type="button" onClick={() => onToggleCarryOver && onToggleCarryOver(!carryOverOn)} className="w-full flex items-center justify-between bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   <span>Carry-over · بقیہ</span>
@@ -1664,7 +1840,7 @@ jobs:
                 <button type="button" onClick={() => onAction && onAction("accounts")} className="w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-semibold">
                   Accounts & Balances
                 </button>
-                <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={onSettingsChanged} />
+                <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={onSettingsChanged} accounts={accounts} />
               </div>
             );
           }
@@ -2195,6 +2371,7 @@ jobs:
             const [filter, setFilter] = useState(null);
             const [carryOver, setCarryOverVal] = useState(0);
             const [carryOverOn, setCarryOverOnState] = useState(getCarryOver());
+            const [settingsTick, setSettingsTick] = useState(0);
 
             const year = anchorDate.getFullYear();
             const month = anchorDate.getMonth();
@@ -2205,7 +2382,7 @@ jobs:
             );
             const rangeStart = rangeStartDate.toISOString();
             const rangeEnd = rangeEndDate.toISOString();
-            const transferExpenseAccounts = useMemo(() => getTransferExpenseAccounts(), []);
+            const transferExpenseAccounts = useMemo(() => getTransferExpenseAccounts(), [settingsTick]);
 
             const loadAccounts = useCallback(async () => {
               const data = await base44.entities.MMAccount.list("sort_order", 200);
@@ -2254,18 +2431,24 @@ jobs:
 
             const loadCarryOver = useCallback(async () => {
               try {
-                const agg = await base44.entities.MMTransaction.aggregate({
-                  query: { date: { $lt: rangeStart } },
-                  groupBy: "type",
-                  sum: ["amount"],
+                const prevPage = await base44.entities.MMTransaction.filter(
+                  { date: { $lt: rangeStart } },
+                  { sort: "date", limit: 10000 }
+                );
+                const prevItems = prevPage.items || [];
+                let inc = 0;
+                let exp = 0;
+                prevItems.forEach((tx) => {
+                  const eff = getEffectiveTxType(tx, transferExpenseAccounts);
+                  const amt = Number(tx.amount) || 0;
+                  if (eff === "income") inc += amt;
+                  if (eff === "expense") exp += amt;
                 });
-                const inc = agg.rows?.find((r) => r.type === "income")?.sum_amount || 0;
-                const exp = agg.rows?.find((r) => r.type === "expense")?.sum_amount || 0;
-                setCarryOverVal((Number(inc) || 0) - (Number(exp) || 0));
+                setCarryOverVal(inc - exp);
               } catch {
                 setCarryOverVal(0);
               }
-            }, [rangeStart]);
+            }, [rangeStart, transferExpenseAccounts]);
 
             useEffect(() => {
               (async () => {
@@ -2289,6 +2472,17 @@ jobs:
               await Promise.all([loadBalances(accts), loadRangeData(), loadCarryOver()]);
             };
 
+            const handleSettingsChanged = useCallback(() => {
+              setCarryOverOnState(getCarryOver());
+              setSettingsTick((t) => t + 1);
+            }, []);
+
+            useEffect(() => {
+              if (settingsTick > 0) {
+                loadCarryOver();
+              }
+            }, [settingsTick, loadCarryOver]);
+
             const noteSuggestions = useMemo(() => {
               const q = search.trim().toLowerCase();
               if (!q) return [];
@@ -2305,16 +2499,18 @@ jobs:
             }, [search, yearTransactions]);
 
             const summary = useMemo(() => {
-              const s = { income: 0, expense: 0 };
+              const s = { income: 0, expense: 0, transfer: 0 };
               transactions.forEach((tx) => {
                 if (filter?.categories?.length && !filter.categories.includes(tx.category)) return;
                 if (filter?.accounts?.length) {
                   const ok = filter.accounts.includes(tx.from_account_name) || filter.accounts.includes(tx.to_account_name);
                   if (!ok) return;
                 }
+                const amt = Number(tx.amount) || 0;
+                if (tx.type === "transfer") s.transfer += amt;
                 const eff = getEffectiveTxType(tx, transferExpenseAccounts);
-                if (eff === "income") s.income += Number(tx.amount) || 0;
-                if (eff === "expense") s.expense += Number(tx.amount) || 0;
+                if (eff === "income") s.income += amt;
+                if (eff === "expense") s.expense += amt;
               });
               return s;
             }, [transactions, transferExpenseAccounts, filter]);
@@ -2323,7 +2519,7 @@ jobs:
               const map = {};
               transactions.forEach((tx) => {
                 if (getEffectiveTxType(tx, transferExpenseAccounts) !== "expense") return;
-                const c = tx.category || "Uncategorized";
+                const c = tx.category || (tx.type === "transfer" ? "Transfer Expense" : "Uncategorized");
                 map[c] = (map[c] || 0) + (Number(tx.amount) || 0);
               });
               return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
@@ -2333,7 +2529,7 @@ jobs:
               const map = {};
               transactions.forEach((tx) => {
                 if (getEffectiveTxType(tx, transferExpenseAccounts) !== "income") return;
-                const c = tx.category || "Uncategorized";
+                const c = tx.category || (tx.type === "transfer" ? "Transfer Income" : "Uncategorized");
                 map[c] = (map[c] || 0) + (Number(tx.amount) || 0);
               });
               return Object.entries(map).map(([category, amount]) => ({ category, amount })).sort((a, b) => b.amount - a.amount);
@@ -2426,6 +2622,7 @@ jobs:
                     <>
                       {nav === "trans" && topTab === "daily" && (
                         <MMDailyLedger
+                          key={`daily-${settingsTick}`}
                           transactions={transactions}
                           onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }}
                           search={search}
@@ -2437,15 +2634,16 @@ jobs:
                         />
                       )}
                       {nav === "trans" && topTab === "calendar" && (
-                        <MMCalendarView transactions={transactions} year={year} month={month} onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }} />
+                        <MMCalendarView key={`cal-${settingsTick}`} transactions={transactions} year={year} month={month} onEdit={(tx) => { setEditTx(tx); setShowAdd(true); }} />
                       )}
                       {nav === "trans" && topTab === "monthly" && (
-                        <MMMonthlyView transactions={yearTransactions} year={year} setAnchorDate={setAnchorDate} onOpenMonth={() => { setRangeType("monthly"); setTopTab("daily"); }} />
+                        <MMMonthlyView key={`mon-${settingsTick}`} transactions={yearTransactions} year={year} setAnchorDate={setAnchorDate} onOpenMonth={() => { setRangeType("monthly"); setTopTab("daily"); }} />
                       )}
                       {nav === "trans" && topTab === "total" && (
                         <MMTotalView
                           income={summary.income}
                           expense={summary.expense}
+                          transferTotal={summary.transfer}
                           carryOver={carryOver}
                           carryOverOn={carryOverOn}
                           onToggleCarryOver={handleToggleCarryOver}
@@ -2459,6 +2657,7 @@ jobs:
                       {nav === "trans" && topTab === "note" && <MMNoteView />}
                       {nav === "stats" && (
                         <MMStatsView
+                          key={`stats-${settingsTick}`}
                           incomeData={incomeCategories}
                           expenseData={expenseCategories}
                           incomeTotal={summary.income}
@@ -2471,6 +2670,7 @@ jobs:
                       )}
                       {nav === "accounts" && (
                         <MMAccountsView
+                          key={`acc-${settingsTick}`}
                           accounts={accounts}
                           balances={balances}
                           transactions={yearTransactions}
@@ -2483,7 +2683,8 @@ jobs:
                           onAction={onMoreAction}
                           carryOverOn={carryOverOn}
                           onToggleCarryOver={handleToggleCarryOver}
-                          onSettingsChanged={() => setCarryOverOnState(getCarryOver())}
+                          onSettingsChanged={handleSettingsChanged}
+                          accounts={accounts}
                         />
                       )}
                     </>
@@ -2503,7 +2704,7 @@ jobs:
                 <MMBottomNav value={nav} onChange={(v) => setNav(v)} />
                 <AddTransactionSheet open={showAdd} onOpenChange={setShowAdd} accounts={accounts} onSaved={reloadAll} editTx={editTx} />
                 <MMFilterSheet open={filterOpen} onOpenChange={setFilterOpen} transactions={transactions} accounts={accounts} activeFilter={filter} onApplyFilter={(f) => setFilter(f)} />
-                <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={() => setCarryOverOnState(getCarryOver())} />
+                <MMConfigPage open={configOpen} onOpenChange={setConfigOpen} onSettingsChanged={handleSettingsChanged} accounts={accounts} />
               </div>
             );
           }
