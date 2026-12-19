@@ -1,0 +1,402 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "jawadlacecenter.zip" ]; then
+            unzip -o "jawadlacecenter.zip"
+          fi
+
+          test -f package.json || {
+            echo "ERROR: package.json not found. Put the project files in the repository root or add jawadlacecenter.zip."
+            exit 1
+          }
+
+      - name: Apply Android-safe Vite configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Capacitor loads the app from its local WebView origin.
+          # Relative asset paths are required; absolute /assets paths cause a blank screen.
+          cat > vite.config.js <<'EOF'
+          import base44 from "@base44/vite-plugin";
+          import react from "@vitejs/plugin-react";
+          import { defineConfig } from "vite";
+
+          export default defineConfig({
+            base: "./",
+            plugins: [
+              base44({
+                legacySDKImports: process.env.BASE44_LEGACY_SDK_IMPORTS === "true",
+                hmrNotifier: false,
+                navigationNotifier: false,
+                analyticsTracker: false,
+                visualEditAgent: false
+              }),
+              react()
+            ],
+            build: {
+              assetsDir: "assets",
+              sourcemap: true
+            }
+          });
+          EOF
+
+          # The supplied project has no manifest.json; remove its absolute URL.
+          sed -i '\|<link rel="manifest" href="/manifest.json" />|d' index.html
+
+          mkdir -p src/lib src/components src/api
+
+      - name: Add Excel and Google Drive backup module
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > src/lib/driveSync.js <<'EOF'
+          import * as XLSX from "xlsx";
+
+          const WEBHOOK_KEY = "jlc_drive_webhook_url";
+          const ENTITY_PREFIX = "jlc_entity_";
+          const DEFAULT_SHEETS = ["Orders", "Stock", "Khata", "Hisab"];
+
+          const JSON_FIELDS = new Set([
+            "color_quantities", "color_limits", "color_bg_colors",
+            "color_text_colors", "color_steps", "custom_colors",
+            "removed_colors", "scan_profile", "color_markers", "color_signatures"
+          ]);
+
+          export function getDriveWebhookUrl() {
+            return localStorage.getItem(WEBHOOK_KEY) || "";
+          }
+
+          export function setDriveWebhookUrl(url) {
+            localStorage.setItem(WEBHOOK_KEY, (url || "").trim());
+          }
+
+          export function collectLocalData() {
+            const data = {};
+            for (let index = 0; index < localStorage.length; index++) {
+              const key = localStorage.key(index);
+              if (key && key !== WEBHOOK_KEY) data[key] = localStorage.getItem(key);
+            }
+            return data;
+          }
+
+          export function applyLocalData(dataObject) {
+            if (!dataObject || typeof dataObject !== "object") return;
+            Object.entries(dataObject).forEach(([key, value]) => {
+              try {
+                localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
+              } catch (error) {
+                console.error("Could not restore local data key:", key, error);
+              }
+            });
+          }
+
+          function normalizeImportedRow(row) {
+            const output = {};
+            Object.entries(row).forEach(([key, value]) => {
+              if (JSON_FIELDS.has(key) && typeof value === "string" && value.trim()) {
+                try {
+                  output[key] = JSON.parse(value);
+                  return;
+                } catch {}
+              }
+              output[key] = value;
+            });
+            return output;
+          }
+
+          function serializeExportRow(row) {
+            const output = {};
+            Object.entries(row || {}).forEach(([key, value]) => {
+              output[key] = value !== null && typeof value === "object"
+                ? JSON.stringify(value)
+                : (value ?? "");
+            });
+            return output;
+          }
+
+          export function exportBackupXlsx() {
+            const workbook = XLSX.utils.book_new();
+            const sheetNames = new Set(DEFAULT_SHEETS);
+
+            for (let index = 0; index < localStorage.length; index++) {
+              const key = localStorage.key(index);
+              if (key?.startsWith(ENTITY_PREFIX)) sheetNames.add(key.slice(ENTITY_PREFIX.length));
+            }
+
+            sheetNames.forEach(sheetName => {
+              let rows = [];
+              try {
+                const raw = localStorage.getItem(ENTITY_PREFIX + sheetName);
+                rows = raw ? JSON.parse(raw) : [];
+              } catch {}
+              const flatRows = Array.isArray(rows) && rows.length
+                ? rows.map(serializeExportRow)
+                : [{}];
+              const worksheet = XLSX.utils.json_to_sheet(flatRows);
+              XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
+            });
+
+            const date = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(workbook, `jawad-lace-backup-${date}.xlsx`);
+          }
+
+          export async function importBackupXlsx(file) {
+            const buffer = await file.arrayBuffer();
+            const workbook = XLSX.read(buffer, { type: "array" });
+            const summary = {};
+
+            workbook.SheetNames.forEach(sheetName => {
+              const rawRows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
+              const rows = rawRows.map(normalizeImportedRow);
+              localStorage.setItem(ENTITY_PREFIX + sheetName, JSON.stringify(rows));
+              summary[sheetName] = rows.length;
+            });
+
+            return summary;
+          }
+
+          export async function pushToDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error("Pehle Google Drive URL save karo.");
+            const payload = {
+              updatedAt: new Date().toISOString(),
+              data: collectLocalData()
+            };
+            const response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify(payload)
+            });
+            if (!response.ok) throw new Error("Drive upload failed: " + response.status);
+            return response.text();
+          }
+
+          export async function pullFromDrive() {
+            const url = getDriveWebhookUrl();
+            if (!url) throw new Error("Pehle Google Drive URL save karo.");
+            const response = await fetch(url);
+            if (!response.ok) throw new Error("Drive download failed: " + response.status);
+            const json = await response.json();
+            if (json?.data) applyLocalData(json.data);
+            return json;
+          }
+          EOF
+
+      - name: Add Backup modal
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > src/components/BackupModal.jsx <<'EOF'
+          import React, { useEffect, useRef, useState } from "react";
+          import {
+            getDriveWebhookUrl, setDriveWebhookUrl, pushToDrive, pullFromDrive,
+            exportBackupXlsx, importBackupXlsx
+          } from "@/lib/driveSync";
+
+          export default function BackupModal() {
+            const fileRef = useRef(null);
+            const [open, setOpen] = useState(false);
+            const [url, setUrl] = useState("");
+            const [status, setStatus] = useState("");
+            const [busy, setBusy] = useState(false);
+
+            useEffect(() => setUrl(getDriveWebhookUrl()), []);
+
+            const runTask = async task => {
+              setBusy(true);
+              setStatus("");
+              try {
+                await task();
+              } catch (error) {
+                setStatus("Error: " + (error?.message || String(error)));
+              } finally {
+                setBusy(false);
+              }
+            };
+
+            const handleImport = event => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              runTask(async () => {
+                const summary = await importBackupXlsx(file);
+                setStatus("Excel import complete: " + JSON.stringify(summary) + ". App reload ho rahi hai...");
+                setTimeout(() => window.location.reload(), 1000);
+              }).finally(() => { event.target.value = ""; });
+            };
+
+            return (
+              <>
+                <button type="button" onClick={() => setOpen(true)} style={{
+                  position: "fixed", bottom: 76, right: 14, zIndex: 9999,
+                  background: "#0f172a", color: "#fff", border: 0, borderRadius: 999,
+                  padding: "10px 14px", fontSize: 13, fontWeight: 600
+                }}>Backup / Drive</button>
+
+                {open && <div style={{
+                  position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,.55)",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 16
+                }}>
+                  <div style={{ background: "#fff", color: "#111827", borderRadius: 12, padding: 16, width: "100%", maxWidth: 440 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong>Backup, Excel & Google Drive</strong>
+                      <button type="button" onClick={() => setOpen(false)}>Close</button>
+                    </div>
+
+                    <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                      <button type="button" disabled={busy} onClick={() => fileRef.current?.click()}>Import Excel</button>
+                      <button type="button" disabled={busy} onClick={() => runTask(async () => {
+                        exportBackupXlsx(); setStatus("Backup Excel file download ho gayi.");
+                      })}>Export Excel</button>
+                      <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={handleImport} />
+                    </div>
+
+                    <label style={{ display: "block", marginTop: 14, fontSize: 12, fontWeight: 600 }}>
+                      Google Apps Script Web App URL
+                    </label>
+                    <input value={url} onChange={event => setUrl(event.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      style={{ boxSizing: "border-box", width: "100%", padding: 9, marginTop: 5 }} />
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+                      <button type="button" disabled={busy} onClick={() => {
+                        setDriveWebhookUrl(url); setStatus("Drive URL save ho gaya.");
+                      }}>Save URL</button>
+                      <button type="button" disabled={busy} onClick={() => runTask(async () => {
+                        setDriveWebhookUrl(url); await pushToDrive(); setStatus("Data Google Drive mein upload ho gaya.");
+                      })}>Drive Mein Save</button>
+                      <button type="button" disabled={busy} onClick={() => runTask(async () => {
+                        setDriveWebhookUrl(url); await pullFromDrive();
+                        setStatus("Drive data load ho gaya. App reload ho rahi hai...");
+                        setTimeout(() => window.location.reload(), 900);
+                      })}>Drive Se Load</button>
+                    </div>
+                    {busy && <p>Working...</p>}
+                    {status && <p style={{ marginTop: 10, padding: 8, background: "#f1f5f9", borderRadius: 6, fontSize: 13 }}>{status}</p>}
+                  </div>
+                </div>}
+              </>
+            );
+          }
+          EOF
+
+      - name: Keep original Base44 authentication and attach Backup modal
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Do not replace the Base44 SDK client with a partial local mock.
+          # This app uses SDK methods such as subscribe, bulkUpdate, MFA and auth flows.
+          # Keep the project's original src/api/base44Client.js and AuthContext logic.
+          test -f src/api/base44Client.js
+          test -f src/lib/AuthContext.jsx
+
+          if ! grep -q 'BackupModal' src/lib/AuthContext.jsx; then
+            sed -i '1a import BackupModal from "@/components/BackupModal";' src/lib/AuthContext.jsx
+            python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/lib/AuthContext.jsx")
+          content = path.read_text()
+          needle = "      {children}"
+          if needle not in content:
+              raise SystemExit("Could not safely attach BackupModal: expected AuthContext children location not found.")
+          content = content.replace(needle, needle + "\\n      <BackupModal />", 1)
+          path.write_text(content)
+          PY
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install dependencies and build web app
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+
+          npm run build -- --base=./
+
+          if [ ! -f dist/index.html ]; then
+            echo "ERROR: dist/index.html not found. Vite build did not produce dist/index.html."
+            exit 1
+          fi
+
+          echo "Checking generated asset references:"
+          grep -oE '(src|href)="[^"]+"' dist/index.html || true
+          find dist -maxdepth 2 -type f | head -60
+
+      - name: Install Capacitor and prepare Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install @capacitor/core@latest @capacitor/cli@latest @capacitor/android@latest --save --legacy-peer-deps
+
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.jawad.lacecenter",
+            "appName": "Jawad Lace Center",
+            "webDir": "dist",
+            "androidScheme": "https"
+          }
+          EOF
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
+          test -f android/gradlew
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jawad-lace-center-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
