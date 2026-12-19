@@ -1,0 +1,143 @@
+{
+  "name": "ProfitPeriod",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "business_id": {
+      "type": "string",
+      "description": "Reference to PartnershipBusiness id"
+    },
+    "business_members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Denormalized business members (user IDs) for access gating"
+    },
+    "period_type": {
+      "type": "string",
+      "enum": [
+        "daily",
+        "monthly"
+      ],
+      "description": "Daily provisional or monthly final",
+      "enumColors": [
+        "yellow",
+        "green"
+      ]
+    },
+    "period_date": {
+      "type": "string",
+      "format": "date",
+      "description": "The date (daily) or month-start (monthly) this period covers"
+    },
+    "start_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Period start date"
+    },
+    "end_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Period end date"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "provisional",
+        "finalized"
+      ],
+      "default": "provisional",
+      "description": "Provisional = estimate, finalized = approved",
+      "enumColors": [
+        "yellow",
+        "green"
+      ]
+    },
+    "total_sales": {
+      "type": "number",
+      "default": 0,
+      "description": "Sum of sale transactions in period"
+    },
+    "total_cost": {
+      "type": "number",
+      "default": 0,
+      "description": "Sum of cost_of_goods transactions"
+    },
+    "operating_expenses": {
+      "type": "number",
+      "default": 0,
+      "description": "Sum of operating_expense transactions"
+    },
+    "net_profit": {
+      "type": "number",
+      "default": 0,
+      "description": "total_sales - total_cost - operating_expenses"
+    },
+    "partner_shares": {
+      "type": "object",
+      "description": "JSON mapping partner_id -> { share_amount, share_pct, capital } for this period"
+    },
+    "calc_basis": {
+      "type": "string",
+      "description": "Human-readable calculation basis/formula used"
+    },
+    "missing_data": {
+      "type": "string",
+      "description": "Notes on missing inputs affecting accuracy"
+    },
+    "finalized_by": {
+      "type": "string",
+      "description": "User id who finalized"
+    },
+    "finalized_date": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When finalized"
+    },
+    "scholar_verified": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether profit-sharing calculations have been verified by a qualified Islamic finance scholar"
+    }
+  },
+  "required": [
+    "business_id",
+    "period_type",
+    "period_date",
+    "status"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "data.business_members": "{{user.id}}"
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

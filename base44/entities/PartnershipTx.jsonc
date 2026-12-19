@@ -1,0 +1,163 @@
+{
+  "name": "PartnershipTx",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "business_id": {
+      "type": "string",
+      "description": "Reference to PartnershipBusiness id"
+    },
+    "business_members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Denormalized business members (user IDs) for access gating"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "sale",
+        "cost_of_goods",
+        "operating_expense",
+        "investment",
+        "withdrawal",
+        "transfer_in",
+        "transfer_out",
+        "personal_expense"
+      ],
+      "description": "Transaction type",
+      "enumColors": [
+        "green",
+        "red",
+        "red",
+        "blue",
+        "purple",
+        "blue",
+        "purple",
+        "gray"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "description": "Category/heading label"
+    },
+    "subcategory": {
+      "type": "string",
+      "description": "Sub-category"
+    },
+    "note": {
+      "type": "string",
+      "description": "Detailed note (business expenses show to members; personal_expense note is private to that partner + owner)"
+    },
+    "amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Transaction amount in business currency"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Transaction date"
+    },
+    "partner_id": {
+      "type": "string",
+      "description": "PartnerMembership id for partner-specific tx (investment, withdrawal, personal_expense)"
+    },
+    "partner_user_id": {
+      "type": "string",
+      "description": "Linked user id of the partner (for personal_expense privacy gating)"
+    },
+    "linked_period_id": {
+      "type": "string",
+      "description": "Linked ProfitPeriod id (for finalized periods)"
+    },
+    "is_finalized": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether this tx belongs to a finalized period (locked from edits)"
+    },
+    "receipt_file_uri": {
+      "type": "string",
+      "description": "Optional uploaded receipt/proof file uri"
+    }
+  },
+  "required": [
+    "business_id",
+    "type",
+    "amount",
+    "date"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "$and": [
+            {
+              "data.business_members": "{{user.id}}"
+            },
+            {
+              "data.type": {
+                "$ne": "personal_expense"
+              }
+            }
+          ]
+        },
+        {
+          "$and": [
+            {
+              "data.type": "personal_expense"
+            },
+            {
+              "data.partner_user_id": "{{user.id}}"
+            }
+          ]
+        }
+      ]
+    },
+    "create": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "$and": [
+            {
+              "data.type": {
+                "$in": [
+                  "personal_expense",
+                  "investment",
+                  "withdrawal"
+                ]
+              }
+            },
+            {
+              "data.partner_user_id": "{{user.id}}"
+            }
+          ]
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

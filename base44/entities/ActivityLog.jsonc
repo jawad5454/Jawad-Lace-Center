@@ -1,0 +1,73 @@
+{
+  "name": "ActivityLog",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "entity_type": {
+      "type": "string",
+      "description": "Which entity was affected (Order, KhataEntry, HisabTransaction, etc.)"
+    },
+    "record_id": {
+      "type": "string",
+      "description": "ID of the affected record"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ],
+      "description": "What happened to the record",
+      "enumColors": [
+        "green",
+        "blue",
+        "red"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "description": "Human-readable summary of the change"
+    },
+    "snapshot_before": {
+      "type": "object",
+      "description": "Record state before the change (null for create)"
+    },
+    "snapshot_after": {
+      "type": "object",
+      "description": "Record state after the change (null for delete)"
+    },
+    "is_undone": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether this action was reversed via undo"
+    }
+  },
+  "required": [
+    "entity_type",
+    "record_id",
+    "action"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {},
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

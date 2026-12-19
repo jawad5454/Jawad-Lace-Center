@@ -1,0 +1,75 @@
+{
+  "name": "SaleReconciliation",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Date of the sale being reconciled"
+    },
+    "sale_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Total sale amount entered"
+    },
+    "retail_wholesale_mix": {
+      "type": "string",
+      "description": "Description of retail/wholesale mix for the day"
+    },
+    "profit_percent": {
+      "type": "number",
+      "default": 0,
+      "description": "Profit percent applied to split the sale"
+    },
+    "real_profit": {
+      "type": "number",
+      "default": 0,
+      "description": "Portion moved to Saving account"
+    },
+    "income_profit": {
+      "type": "number",
+      "default": 0,
+      "description": "Portion kept as income profit in Alburaq"
+    }
+  },
+  "required": [
+    "date",
+    "sale_amount"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

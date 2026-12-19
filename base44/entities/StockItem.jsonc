@@ -1,0 +1,160 @@
+{
+  "name": "StockItem",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "name": {
+      "type": "string",
+      "description": "Item name in Urdu"
+    },
+    "category": {
+      "type": "string",
+      "description": "Sheet/category name"
+    },
+    "price": {
+      "type": "number",
+      "description": "Buying / cost price (owner only, never shown to customers)"
+    },
+    "retail_price": {
+      "type": "number",
+      "default": 0,
+      "description": "Customer retail (parchoon) price"
+    },
+    "wholesale_price": {
+      "type": "number",
+      "default": 0,
+      "description": "Customer wholesale price"
+    },
+    "color_quantities": {
+      "type": "object",
+      "description": "JSON object mapping color names to quantities"
+    },
+    "color_limits": {
+      "type": "object",
+      "description": "JSON object mapping color names to desired limit quantities"
+    },
+    "color_bg_colors": {
+      "type": "object",
+      "description": "JSON object mapping color names to hex background colors"
+    },
+    "color_text_colors": {
+      "type": "object",
+      "description": "JSON object mapping color names to hex text colors"
+    },
+    "color_steps": {
+      "type": "object",
+      "description": "JSON object mapping color names to volume button step values"
+    },
+    "total_quantity": {
+      "type": "number",
+      "default": 0,
+      "description": "Sum of all color quantities"
+    },
+    "total_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "total_quantity * price"
+    },
+    "sort_order": {
+      "type": "number",
+      "default": 0,
+      "description": "Original row order from spreadsheet"
+    },
+    "priority": {
+      "type": "number",
+      "default": 0,
+      "description": "Priority for sorting (higher = shown first)"
+    },
+    "bg_color": {
+      "type": "string",
+      "description": "Background color (hex) for item row in table"
+    },
+    "custom_colors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Custom color names added by user beyond the default list"
+    },
+    "removed_colors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Colors (including base) deleted/hidden by user"
+    },
+    "image_url": {
+      "type": "string",
+      "description": "Item image URL"
+    },
+    "scan_profile": {
+      "type": "object",
+      "description": "Saved scan settings: { item_shape, units_per_scan, unit_type }"
+    },
+    "color_markers": {
+      "type": "object",
+      "description": "JSON object mapping color names to arrays of {x, y} marker positions on the item image (percentages 0-1)"
+    },
+    "color_signatures": {
+      "type": "object",
+      "description": "Reference scan signatures: JSON object mapping color names to {r,g,b} sampled from a reference photo"
+    },
+    "branch_id": {
+      "type": "string",
+      "description": "Branch identifier for branch-specific stock management"
+    },
+    "master_item_id": {
+      "type": "string",
+      "description": "Reference to the master (Branch No 1) StockItem id. Set on copies in other branches so structural changes propagate from Branch No 1."
+    }
+  },
+  "required": [
+    "name",
+    "category",
+    "price"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

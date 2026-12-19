@@ -1,0 +1,99 @@
+{
+  "name": "PartnershipBusiness",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "name": {
+      "type": "string",
+      "description": "Business name (English)"
+    },
+    "name_urdu": {
+      "type": "string",
+      "description": "Business name (Urdu)"
+    },
+    "start_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Partnership start date"
+    },
+    "currency": {
+      "type": "string",
+      "default": "PKR",
+      "description": "Accounting currency"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "paused",
+        "closed"
+      ],
+      "default": "active",
+      "description": "Business lifecycle status",
+      "enumColors": [
+        "green",
+        "yellow",
+        "gray"
+      ]
+    },
+    "is_setup_complete": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether opening valuation + partners are finalized"
+    },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Partner user IDs with access to this business"
+    },
+    "total_capital": {
+      "type": "number",
+      "default": 0,
+      "description": "Sum of partner opening capitals (denormalized for display)"
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional business note"
+    }
+  },
+  "required": [
+    "name",
+    "start_date",
+    "currency"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "data.members": "{{user.id}}"
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

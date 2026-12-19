@@ -1,0 +1,114 @@
+{
+  "name": "PartnershipTerms",
+  "type": "object",
+  "properties": {
+    "business_id": {
+      "type": "string",
+      "description": "Reference to PartnershipBusiness id"
+    },
+    "business_members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Denormalized business members (user IDs) for access gating"
+    },
+    "profit_method": {
+      "type": "string",
+      "enum": [
+        "agreed_ratio",
+        "capital_ratio",
+        "hybrid"
+      ],
+      "default": "capital_ratio",
+      "description": "How profit is shared",
+      "enumColors": [
+        "blue",
+        "green",
+        "purple"
+      ]
+    },
+    "profit_ratios": {
+      "type": "object",
+      "description": "JSON mapping partner_id -> agreed profit % (for agreed_ratio method)"
+    },
+    "loss_method": {
+      "type": "string",
+      "enum": [
+        "capital_ratio"
+      ],
+      "default": "capital_ratio",
+      "description": "Losses shared by capital ratio (Islamic default)"
+    },
+    "large_withdrawal_threshold": {
+      "type": "number",
+      "default": 0,
+      "description": "Withdrawals above this require notice/approval"
+    },
+    "large_withdrawal_notice_days": {
+      "type": "number",
+      "default": 7,
+      "description": "Notice days required for large withdrawals"
+    },
+    "requires_approval_for_large_withdrawal": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether owner approval is required for large withdrawals"
+    },
+    "effective_date": {
+      "type": "string",
+      "format": "date",
+      "description": "When these terms take effect (month-start)"
+    },
+    "is_adopted": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether these terms are the active adopted set"
+    },
+    "comparison_scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Saved comparison scenarios: [{ method, ratios, sample_profit, partner_shares }]"
+    },
+    "notes": {
+      "type": "string",
+      "description": "Free-text notes / review reminders"
+    }
+  },
+  "required": [
+    "business_id",
+    "profit_method",
+    "effective_date"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "data.business_members": "{{user.id}}"
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

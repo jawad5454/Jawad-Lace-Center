@@ -1,0 +1,96 @@
+{
+  "name": "OrderLineItem",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "order_id": {
+      "type": "string",
+      "description": "Reference to Order id"
+    },
+    "item_id": {
+      "type": "string",
+      "description": "Reference to StockItem id"
+    },
+    "item_name": {
+      "type": "string",
+      "description": "Item name at time of order"
+    },
+    "item_image_url": {
+      "type": "string",
+      "description": "Item image URL at time of order (denormalized so images survive in orders)"
+    },
+    "color": {
+      "type": "string",
+      "description": "Color selected"
+    },
+    "qty": {
+      "type": "number",
+      "default": 1,
+      "description": "Quantity ordered"
+    },
+    "price": {
+      "type": "number",
+      "default": 0,
+      "description": "Unit price at time of order"
+    },
+    "line_total": {
+      "type": "number",
+      "default": 0,
+      "description": "qty * price"
+    }
+  },
+  "required": [
+    "order_id",
+    "item_name",
+    "qty"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "user"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

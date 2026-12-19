@@ -1,0 +1,66 @@
+{
+  "name": "ShareLink",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "business_id": {
+      "type": "string",
+      "description": "Reference to PartnershipBusiness id"
+    },
+    "token": {
+      "type": "string",
+      "description": "Random unique token for the public link"
+    },
+    "label": {
+      "type": "string",
+      "description": "Friendly label for the link"
+    },
+    "exposed_fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Which summary fields the link exposes: capital, partners, pl_pct, daily_pl, monthly_pl"
+    },
+    "is_revoked": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the link has been revoked"
+    },
+    "expires_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Optional expiry date"
+    }
+  },
+  "required": [
+    "business_id",
+    "token"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

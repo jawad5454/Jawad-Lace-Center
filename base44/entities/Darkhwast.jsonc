@@ -1,0 +1,148 @@
+{
+  "name": "Darkhwast",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Mauzoo / title of the application"
+    },
+    "matter_type": {
+      "type": "string",
+      "description": "Issue type key (land, red_mark, dept, rent, utility, tax, police, bank, license, other)"
+    },
+    "matter_label": {
+      "type": "string",
+      "description": "Display label of the issue type"
+    },
+    "authority": {
+      "type": "string",
+      "description": "Department / office the application is addressed to"
+    },
+    "applicant_name": {
+      "type": "string",
+      "description": "Applicant name"
+    },
+    "applicant_phone": {
+      "type": "string",
+      "description": "Applicant phone number"
+    },
+    "applicant_address": {
+      "type": "string",
+      "description": "Applicant address / shop address"
+    },
+    "details": {
+      "type": "string",
+      "description": "Facts and details as written by the user"
+    },
+    "requests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Points / requests the applicant wants addressed"
+    },
+    "extra": {
+      "type": "object",
+      "description": "Matter-specific answers: { fieldKey: value }"
+    },
+    "language": {
+      "type": "string",
+      "enum": [
+        "urdu",
+        "roman"
+      ],
+      "default": "urdu",
+      "description": "Language of the generated application text"
+    },
+    "body": {
+      "type": "string",
+      "description": "Final application text (editable)"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "ready",
+        "submitted",
+        "resolved"
+      ],
+      "default": "draft",
+      "description": "draft = ban rahi hai, ready = tayyar, submitted = jama kar di, resolved = hal ho gaya"
+    },
+    "submitted_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Date the application was submitted"
+    },
+    "reference_no": {
+      "type": "string",
+      "description": "Portal / diary / complaint reference number"
+    },
+    "follow_ups": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Follow-up notes: { date, note }"
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "description": "Attached documents: { name, file_uri, added_date }"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "update": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

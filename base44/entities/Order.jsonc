@@ -1,0 +1,123 @@
+{
+  "name": "Order",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "customer_name": {
+      "type": "string",
+      "description": "Customer name (typed for walk-in, or party name)"
+    },
+    "customer_phone": {
+      "type": "string",
+      "description": "Customer phone for online orders / contact"
+    },
+    "party_id": {
+      "type": "string",
+      "description": "Optional linked KhataParty id"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "confirmed",
+        "dispatched",
+        "delivered",
+        "cancelled"
+      ],
+      "default": "pending",
+      "description": "Order lifecycle status"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "online"
+      ],
+      "default": "owner",
+      "description": "Who created the order"
+    },
+    "total": {
+      "type": "number",
+      "default": 0,
+      "description": "Order total"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Order date"
+    },
+    "payment_status": {
+      "type": "string",
+      "enum": [
+        "unpaid",
+        "paid"
+      ],
+      "default": "unpaid",
+      "description": "Whether payment received"
+    },
+    "linked_hisab_tx_id": {
+      "type": "string",
+      "description": "Linked HisabTransaction id created on payment"
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional order note"
+    }
+  },
+  "required": [
+    "customer_name",
+    "status",
+    "source",
+    "total",
+    "date"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "user"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

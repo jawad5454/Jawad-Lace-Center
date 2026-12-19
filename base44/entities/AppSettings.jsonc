@@ -1,0 +1,150 @@
+{
+  "name": "AppSettings",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "language": {
+      "type": "string",
+      "enum": [
+        "urdu",
+        "english"
+      ],
+      "default": "urdu",
+      "description": "App display language"
+    },
+    "volume_step": {
+      "type": "number",
+      "default": 1,
+      "description": "Quantity change per quick +/- tap"
+    },
+    "long_press_action": {
+      "type": "string",
+      "enum": [
+        "navigate",
+        "big_increment"
+      ],
+      "default": "navigate",
+      "description": "What long press on +/- does"
+    },
+    "long_press_step": {
+      "type": "number",
+      "default": 10,
+      "description": "Quantity change on long press (if big_increment)"
+    },
+    "auto_advance_delay": {
+      "type": "number",
+      "default": 800,
+      "description": "Milliseconds before auto-advancing to next color"
+    },
+    "voice_waiting_delay": {
+      "type": "number",
+      "default": 5000,
+      "description": "Milliseconds to wait for voice answer before repeating the same color"
+    },
+    "color_steps": {
+      "type": "object",
+      "description": "Per-color step overrides: { colorName: stepValue }"
+    },
+    "swipe_threshold": {
+      "type": "number",
+      "default": 120,
+      "description": "Swipe distance threshold in pixels (higher = less sensitive)"
+    },
+    "volume_button_action": {
+      "type": "string",
+      "enum": [
+        "navigate",
+        "quantity"
+      ],
+      "default": "navigate",
+      "description": "What hardware volume buttons do: navigate items or change quantity"
+    },
+    "entry_method": {
+      "type": "string",
+      "enum": [
+        "both",
+        "keyboard",
+        "buttons"
+      ],
+      "default": "both",
+      "description": "Default method for entering color quantities"
+    },
+    "sort_mode": {
+      "type": "string",
+      "enum": [
+        "default",
+        "custom"
+      ],
+      "default": "default",
+      "description": "Global sort: default (manual order) or custom (auto by amount)"
+    },
+    "branch_migration_done": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the one-time Branch No 1 migration has been completed"
+    },
+    "show_splash_ad": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether to show a full-screen ad when the app opens"
+    },
+    "splash_duration_sec": {
+      "type": "number",
+      "default": 4,
+      "description": "How long the splash ad shows (seconds)"
+    },
+    "header_text": {
+      "type": "string",
+      "default": "Jawad Lace",
+      "description": "Custom header text shown on dashboard"
+    },
+    "header_subtext": {
+      "type": "string",
+      "default": "Lace Center",
+      "description": "Custom subtext shown below header"
+    },
+    "show_header_text": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to show the header text on dashboard"
+    }
+  },
+  "required": [
+    "language"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

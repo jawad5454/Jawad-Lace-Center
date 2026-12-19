@@ -1,0 +1,44 @@
+{
+  "name": "Branch",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "name": {
+      "type": "string",
+      "description": "Branch name"
+    },
+    "address": {
+      "type": "string",
+      "description": "Branch address"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Branch phone number"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "rls": {
+    "read": {},
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

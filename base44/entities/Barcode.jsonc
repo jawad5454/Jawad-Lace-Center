@@ -1,0 +1,66 @@
+{
+  "name": "Barcode",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "item_id": {
+      "type": "string",
+      "description": "Reference to StockItem id"
+    },
+    "item_name": {
+      "type": "string",
+      "description": "Denormalized item name"
+    },
+    "color": {
+      "type": "string",
+      "description": "Color this barcode represents (or blank for whole item)"
+    },
+    "code_value": {
+      "type": "string",
+      "description": "The barcode code string (used for scanning / manual entry)"
+    },
+    "image_url": {
+      "type": "string",
+      "description": "Generated barcode label image URL"
+    }
+  },
+  "required": [
+    "item_id",
+    "code_value"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

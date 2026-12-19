@@ -1,0 +1,99 @@
+{
+  "name": "HisabTransaction",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "income",
+        "expense",
+        "transfer"
+      ],
+      "description": "Entry type"
+    },
+    "from_account_id": {
+      "type": "string",
+      "description": "Account money leaves (expense, transfer)"
+    },
+    "from_account_name": {
+      "type": "string",
+      "description": "Denormalized from-account name for quick display"
+    },
+    "to_account_id": {
+      "type": "string",
+      "description": "Account money enters (income, transfer)"
+    },
+    "to_account_name": {
+      "type": "string",
+      "description": "Denormalized to-account name for quick display"
+    },
+    "amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Transaction amount in Rs"
+    },
+    "category": {
+      "type": "string",
+      "description": "Optional category/tag label"
+    },
+    "savings_potential": {
+      "type": "string",
+      "enum": [
+        "100",
+        "50",
+        "0"
+      ],
+      "description": "For expenses: 100=fully savable (fazool), 50=partly savable, 0=not savable"
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional note"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Transaction date"
+    }
+  },
+  "required": [
+    "type",
+    "amount",
+    "date"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

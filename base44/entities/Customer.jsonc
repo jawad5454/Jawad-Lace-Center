@@ -1,0 +1,59 @@
+{
+  "name": "Customer",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "name": {
+      "type": "string",
+      "description": "Customer name"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Customer phone number (unique identifier for wholesale recognition)"
+    },
+    "is_wholesale": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether this customer qualifies for wholesale pricing (set after first 2000+ order)"
+    },
+    "first_wholesale_order_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Date of first wholesale-qualifying order"
+    }
+  },
+  "required": [
+    "phone"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {},
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "name": "KhataParty",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "name": {
+      "type": "string",
+      "description": "Party name (customer / supplier / other)"
+    },
+    "phone": {
+      "type": "string",
+      "description": "WhatsApp/phone number with country code, no +"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "customer",
+        "supplier",
+        "other"
+      ],
+      "default": "customer",
+      "description": "Party type"
+    },
+    "opening_balance": {
+      "type": "number",
+      "default": 0,
+      "description": "Opening balance (positive = party owes you / udhaar par)"
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional note about the party"
+    },
+    "sort_order": {
+      "type": "number",
+      "default": 0
+    }
+  },
+  "required": [
+    "name",
+    "type"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

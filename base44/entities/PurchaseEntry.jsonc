@@ -1,0 +1,84 @@
+{
+  "name": "PurchaseEntry",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "item_name": {
+      "type": "string",
+      "description": "Item name at time of purchase"
+    },
+    "item_id": {
+      "type": "string",
+      "description": "Reference to StockItem id"
+    },
+    "category": {
+      "type": "string",
+      "description": "Item category"
+    },
+    "color": {
+      "type": "string",
+      "description": "Color that was purchased"
+    },
+    "qty": {
+      "type": "number",
+      "description": "Quantity purchased"
+    },
+    "price": {
+      "type": "number",
+      "description": "Unit price at time of purchase"
+    },
+    "total_amount": {
+      "type": "number",
+      "description": "qty * price"
+    },
+    "branch_id": {
+      "type": "string",
+      "description": "Branch the purchase belongs to"
+    },
+    "received": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the goods have arrived at the shop (check mark)"
+    }
+  },
+  "required": [
+    "item_name",
+    "qty",
+    "price"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

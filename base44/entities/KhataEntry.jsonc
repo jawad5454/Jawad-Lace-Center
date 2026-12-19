@@ -1,0 +1,82 @@
+{
+  "name": "KhataEntry",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "party_id": {
+      "type": "string",
+      "description": "Reference to KhataParty id"
+    },
+    "party_name": {
+      "type": "string",
+      "description": "Denormalized party name for quick display"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "give",
+        "receive"
+      ],
+      "description": "give = udhaar dena (party owes more), receive = wasool karna (party owes less)"
+    },
+    "amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Amount in Rs"
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional note"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "description": "Entry date"
+    },
+    "linked_order_id": {
+      "type": "string",
+      "description": "Optional linked Order id if entry created from an order"
+    }
+  },
+  "required": [
+    "party_id",
+    "type",
+    "amount",
+    "date"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "staff"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

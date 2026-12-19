@@ -1,0 +1,121 @@
+{
+  "name": "PersonalHistoryTx",
+  "type": "object",
+  "properties": {
+    "date": {
+      "type": "string",
+      "description": "Transaction date/time (raw from source)"
+    },
+    "date_key": {
+      "type": "string",
+      "description": "Normalized date (YYYY-MM-DD) for filtering"
+    },
+    "account": {
+      "type": "string",
+      "description": "Account name/label from source"
+    },
+    "category": {
+      "type": "string",
+      "description": "Category label"
+    },
+    "subcategory": {
+      "type": "string",
+      "description": "Sub-category label"
+    },
+    "note": {
+      "type": "string",
+      "description": "Note/memo"
+    },
+    "amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Amount in PKR"
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "income",
+        "expense",
+        "transfer_in",
+        "transfer_out"
+      ],
+      "description": "Direction of money flow",
+      "enumColors": [
+        "green",
+        "red",
+        "blue",
+        "purple"
+      ]
+    },
+    "tag": {
+      "type": "string",
+      "description": "Tag from source"
+    },
+    "description": {
+      "type": "string",
+      "description": "Description from source"
+    },
+    "currency": {
+      "type": "string",
+      "default": "PKR"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "import",
+        "manual"
+      ],
+      "default": "import",
+      "description": "How the record was added",
+      "enumColors": [
+        "blue",
+        "green"
+      ]
+    },
+    "import_batch_id": {
+      "type": "string",
+      "description": "Batch id grouping records from one import"
+    }
+  },
+  "required": [
+    "date_key",
+    "amount",
+    "direction"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

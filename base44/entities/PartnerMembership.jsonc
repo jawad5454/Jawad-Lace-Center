@@ -1,0 +1,100 @@
+{
+  "name": "PartnerMembership",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Optional description"
+    },
+    "business_id": {
+      "type": "string",
+      "description": "Reference to PartnershipBusiness id"
+    },
+    "business_members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Denormalized business members (user IDs) for access gating"
+    },
+    "partner_name": {
+      "type": "string",
+      "description": "Partner's full name"
+    },
+    "partner_type": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "family",
+        "orphan",
+        "other"
+      ],
+      "default": "family",
+      "description": "Relationship/role of the partner",
+      "enumColors": [
+        "purple",
+        "blue",
+        "green",
+        "gray"
+      ]
+    },
+    "user_id": {
+      "type": "string",
+      "description": "Linked app user id (for partner login access); blank if not yet invited"
+    },
+    "opening_capital": {
+      "type": "number",
+      "default": 0,
+      "description": "Agreed opening capital contribution/value as of start_date"
+    },
+    "current_capital": {
+      "type": "number",
+      "default": 0,
+      "description": "Opening capital + investments - withdrawals (denormalized)"
+    },
+    "share_pct": {
+      "type": "number",
+      "default": 0,
+      "description": "Ownership % derived from capital (denormalized)"
+    },
+    "sort_order": {
+      "type": "number",
+      "default": 0
+    }
+  },
+  "required": [
+    "business_id",
+    "partner_name",
+    "partner_type"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "data.business_members": "{{user.id}}"
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

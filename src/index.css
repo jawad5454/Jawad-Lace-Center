@@ -1,0 +1,302 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=Sora:wght@400;500;600;700;800&family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;0,6..96,600;0,6..96,700;1,6..96,400&family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 230 30% 98.5%;
+    --foreground: 224 40% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 40% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 40% 12%;
+    --primary: 262 83% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 230 20% 96%;
+    --secondary-foreground: 224 40% 18%;
+    --muted: 230 20% 95%;
+    --muted-foreground: 224 12% 45%;
+    --accent: 262 30% 95%;
+    --accent-foreground: 262 45% 25%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 224 20% 90%;
+    --input: 224 20% 90%;
+    --ring: 262 83% 58%;
+    --chart-1: 262 83% 58%;
+    --chart-2: 152 58% 42%;
+    --chart-3: 35 85% 55%;
+    --chart-4: 12 80% 62%;
+    --chart-5: 190 70% 48%;
+    --radius: 1.25rem;
+    --font-heading: 'Sora', 'Noto Naskh Arabic', ui-sans-serif, system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', 'Noto Naskh Arabic', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Sora', 'Bodoni Moda', ui-serif, Georgia, serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 224 40% 16%;
+    --sidebar-primary: 262 83% 58%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 262 30% 95%;
+    --sidebar-accent-foreground: 262 45% 25%;
+    --sidebar-border: 224 20% 90%;
+    --sidebar-ring: 262 83% 58%;
+    --gradient-cta: linear-gradient(135deg, #7c3aed 0%, #a855f7 50%, #c026d3 100%);
+    --gradient-cta-soft: linear-gradient(135deg, rgba(79,70,229,0.10), rgba(124,58,237,0.10));
+  }
+
+  .dark {
+    --background: 240 18% 7%;
+    --foreground: 220 30% 96%;
+    --card: 240 16% 10.5%;
+    --card-foreground: 220 30% 96%;
+    --popover: 240 16% 10.5%;
+    --popover-foreground: 220 30% 96%;
+    --primary: 262 85% 70%;
+    --primary-foreground: 240 18% 7%;
+    --secondary: 240 12% 16%;
+    --secondary-foreground: 220 30% 94%;
+    --muted: 240 12% 15%;
+    --muted-foreground: 220 16% 62%;
+    --accent: 240 12% 18%;
+    --accent-foreground: 220 30% 94%;
+    --destructive: 0 62% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 12% 20%;
+    --input: 240 12% 20%;
+    --ring: 262 85% 70%;
+    --chart-1: 262 85% 70%;
+    --chart-2: 152 55% 55%;
+    --chart-3: 35 85% 60%;
+    --chart-4: 12 75% 65%;
+    --chart-5: 190 65% 55%;
+    --sidebar-background: 240 16% 10.5%;
+    --sidebar-foreground: 220 24% 82%;
+    --sidebar-primary: 262 85% 70%;
+    --sidebar-primary-foreground: 240 18% 7%;
+    --sidebar-accent: 240 12% 18%;
+    --sidebar-accent-foreground: 220 30% 94%;
+    --sidebar-border: 240 12% 20%;
+    --sidebar-ring: 262 85% 70%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-body;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-wrap: anywhere;
+    background-image:
+      radial-gradient(140% 90% at 100% -10%, rgba(79, 70, 229, 0.06), transparent 50%),
+      radial-gradient(120% 70% at 0% 110%, rgba(16, 185, 129, 0.04), transparent 55%);
+    background-attachment: fixed;
+  }
+
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  /* Phones: slightly smaller base so the dense layout fits at 100% zoom — no manual zoom-out needed */
+  @media (max-width: 430px) {
+    html { font-size: 14.5px; }
+  }
+  html, body {
+    max-width: 100%;
+    overflow-x: hidden;
+    overscroll-behavior-y: none;
+  }
+  body {
+    -webkit-tap-highlight-color: transparent;
+    line-height: 1.6;
+    font-optical-sizing: auto;
+  }
+  .font-display { letter-spacing: -0.025em; }
+  .font-heading { letter-spacing: -0.015em; }
+
+  button, a, [role="button"] {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+@layer components {
+  /* Clean professional surface (replaces heavy glass blur) */
+  .glass {
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px -18px rgba(15, 23, 42, 0.14);
+  }
+  .dark .glass {
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -18px rgba(0, 0, 0, 0.5);
+  }
+
+  /* Subtle gradient ring (top sheen) for hero cards */
+  .gradient-border {
+    position: relative;
+  }
+  .gradient-border::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(79,70,229,0.35), rgba(124,58,237,0.20), transparent 60%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* Refined indigo→violet CTA */
+  .btn-cta {
+    background: var(--gradient-cta);
+    background-size: 180% 180%;
+    color: #fff;
+    box-shadow: 0 8px 24px -10px rgba(79, 70, 229, 0.55);
+    transition: background-position 0.4s ease, transform 0.15s ease, box-shadow 0.3s ease;
+  }
+  .btn-cta:hover {
+    background-position: 100% 50%;
+    box-shadow: 0 12px 32px -10px rgba(79, 70, 229, 0.65);
+  }
+
+  .icon-glow {
+    box-shadow: 0 0 0 6px rgba(79, 70, 229, 0.10), 0 8px 22px -8px rgba(79, 70, 229, 0.45);
+  }
+}
+
+@layer utilities {
+  .animate-float {
+    animation: float 6s ease-in-out infinite;
+  }
+  .animate-float-slow {
+    animation: float 9s ease-in-out infinite;
+  }
+  .animate-shimmer {
+    background-size: 200% 100%;
+    animation: shimmer 2.2s linear infinite;
+  }
+  .animate-glow-pulse {
+    animation: glowPulse 2.8s ease-in-out infinite;
+  }
+  .press {
+    transition: transform 0.12s ease, box-shadow 0.2s ease;
+  }
+  .press:active {
+    transform: scale(0.96);
+  }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .cv-auto { content-visibility: auto; contain-intrinsic-size: 0 72px; }
+}
+
+@layer base {
+  img, video, canvas, svg { max-width: 100%; height: auto; }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes glowPulse {
+  0%, 100% { box-shadow: 0 0 0 6px rgba(79,70,229,0.10), 0 8px 22px -8px rgba(79,70,229,0.4); }
+  50% { box-shadow: 0 0 0 10px rgba(79,70,229,0.06), 0 12px 30px -8px rgba(79,70,229,0.55); }
+}
+
+@keyframes heroUp {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ribbonShift {
+  0% { background-position: 0 0; }
+  100% { background-position: 200% 0; }
+}
+.animate-hero-up { animation: heroUp 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.animate-card-up { animation: heroUp 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.animate-ribbon-shift { animation: ribbonShift 6s linear infinite; }
+
+@keyframes marqueeScroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.animate-marquee {
+  animation: marqueeScroll var(--marquee-duration, 45s) linear infinite;
+}
+.animate-marquee:hover,
+.animate-marquee:active {
+  animation-play-state: paused;
+}
+
+/* Urdu script text (darkhwast matn, print) */
+.urdu-text {
+  font-family: 'Noto Naskh Arabic', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  line-height: 2.2;
+}
+
+/* Board print copy — screen par bahar rehta hai, sirf print mein aata hai */
+.board-print-copy {
+  position: fixed;
+  left: -20000px;
+  top: 0;
+  pointer-events: none;
+}
+
+/* Darkhwast print — sirf darkhwast ka matn kaghaz par jata hai */
+@media print {
+  @page { size: A4; margin: 18mm; }
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  body * { visibility: hidden !important; }
+  /* App ki screen poori tarah chhupa dein — sirf darkhwast ka matn chapein */
+  body > #root { display: none !important; }
+  #darkhwast-print-area,
+  #darkhwast-print-area * { visibility: visible !important; }
+  #darkhwast-print-area {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    color: #000;
+  }
+  #darkhwast-print-area .darkhwast-text {
+    font-family: 'Noto Naskh Arabic', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    font-size: 13pt;
+    line-height: 2.2;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Board print — poori board rang ke sath A4 par aati hai */
+  #board-print-area,
+  #board-print-area * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  #board-print-area {
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    top: 0;
+  }
+}
