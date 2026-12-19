@@ -1,104 +1,97 @@
-name: Build Android APK
 
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - '**.zip'
-      - '.github/workflows/build-android.yml'
+/**
+ * Account Balance Carry Over
+ * Calculates balance before and through a selected period.
+ * No duplicate carry-over transactions are created.
+ */
 
-permissions:
-  contents: read
+export const getAccountCarryOver = (
+  account,
+  transactions,
+  periodStart
+) => {
+  const openingBalance = Number(account.starting_balance) || 0;
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+  let carryOver = openingBalance;
 
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+  for (const tx of transactions) {
+    if (!tx.date || tx.date >= periodStart) continue;
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+    const amount = Number(tx.amount) || 0;
 
-      - name: Extract Project ZIP Automatically
-        shell: bash
-        run: |
-          set -e
+    if (
+      tx.type === "income" &&
+      tx.to_account_id === account.id
+    ) {
+      carryOver += amount;
+    }
 
-          ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
+    if (
+      tx.type === "expense" &&
+      tx.from_account_id === account.id
+    ) {
+      carryOver -= amount;
+    }
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP file nahi mili!"
-            exit 1
-          fi
+    if (tx.type === "transfer") {
+      if (tx.from_account_id === account.id) {
+        carryOver -= amount;
+      }
 
-          echo "Extracting: $ZIP_FILE"
+      if (tx.to_account_id === account.id) {
+        carryOver += amount;
+      }
+    }
+  }
 
-          mkdir -p /tmp/project
-          unzip -q "$ZIP_FILE" -d /tmp/project
+  return carryOver;
+};
 
-          PROJECT_DIR=$(find /tmp/project -name package.json \
-            -not -path "*/node_modules/*" \
-            -printf '%h\n' | head -n 1)
+export const getAccountPeriodBalance = (
+  account,
+  transactions,
+  periodStart,
+  periodEnd
+) => {
+  let balance = getAccountCarryOver(
+    account,
+    transactions,
+    periodStart
+  );
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "package.json nahi mili!"
-            exit 1
-          fi
+  for (const tx of transactions) {
+    if (!tx.date) continue;
 
-          echo "Project found: $PROJECT_DIR"
+    if (tx.date < periodStart || tx.date > periodEnd) {
+      continue;
+    }
 
-          # Project files repository root mein copy karein
-          rsync -a \
-            --exclude='.git' \
-            --exclude='.github/workflows' \
-            "$PROJECT_DIR/" ./
+    const amount = Number(tx.amount) || 0;
 
-          rm -f "$ZIP_FILE"
+    if (
+      tx.type === "income" &&
+      tx.to_account_id === account.id
+    ) {
+      balance += amount;
+    }
 
-      - name: Install Dependencies
-        run: |
-          set -e
+    if (
+      tx.type === "expense" &&
+      tx.from_account_id === account.id
+    ) {
+      balance -= amount;
+    }
 
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+    if (tx.type === "transfer") {
+      if (tx.from_account_id === account.id) {
+        balance -= amount;
+      }
 
-      - name: Build Web App
-        run: npm run build
+      if (tx.to_account_id === account.id) {
+        balance += amount;
+      }
+    }
+  }
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Build Android APK
-        run: |
-          set -e
-
-          if [ ! -d android ]; then
-            echo "Android folder nahi mili!"
-            exit 1
-          fi
-
-          npx cap sync android
-
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
+  return balance;
+};
