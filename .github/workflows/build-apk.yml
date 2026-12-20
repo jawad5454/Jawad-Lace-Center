@@ -16,7 +16,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unpack zip, add Base44 API, Carry Over & Setup Checklist
+      - name: Unpack zip, remove Base44, add REST API, Carry Over & Setup Checklist
         run: |
           set -e
 
@@ -33,75 +33,73 @@ jobs:
             rmdir "$NESTED_DIR" 2>/dev/null || true
           fi
 
+          # Base44 files aur purani references hatao
+          rm -f src/api/base44Client.js src/api/restFallback.js
+          if [ -f package.json ]; then
+            node -e '
+              const fs = require("fs");
+              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+              if (pkg.dependencies && pkg.dependencies["@base44/sdk"]) delete pkg.dependencies["@base44/sdk"];
+              if (pkg.devDependencies && pkg.devDependencies["@base44/sdk"]) delete pkg.devDependencies["@base44/sdk"];
+              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+            '
+          fi
+
+          find src -type f \( -name "*.js" -o -name "*.jsx" -o -name "*.ts" -o -name "*.tsx" \) 2>/dev/null | while read -r f; do
+            sed -i '/@base44\/sdk/d; /base44Client/d; /restFallback/d; /createClient/d' "$f" || true
+          done
+
           mkdir -p src/api src/lib src/components/mm
 
-          cat << 'EOF' > src/api/base44Client.js
-          import { createClient } from "@base44/sdk";
+          cat << 'EOF' > src/api/shopApi.js
+          const API_BASE = (import.meta?.env?.VITE_SHOP_API_URL || "").replace(/\/+$/, "");
 
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
-          const APP_ID = "6b26ca52fe9f5cead16bdfcc";
-
-          export function createAppClient(token) {
-            return createClient({
-              appId: APP_ID,
-              baseUrl: BASE_URL,
-              headers: token ? { Authorization: `Bearer ${token}` } : {},
-            });
-          }
-
-          function makeEntityApi(client, entityName) {
-            const entity = client.entities[entityName];
-            return {
-              list: ({ q, limit = 100, skip = 0, sortBy = "-created_date" } = {}) =>
-                entity.list({ q, limit, skip, sort_by: sortBy }),
-              get: (id) => entity.get(id),
-              create: (data) => entity.create(data),
-              update: (id, data) => entity.update(id, data),
-              delete: (id) => entity.delete(id),
-              deleteMany: (filter) => entity.deleteMany(filter),
-              bulkCreate: (rows) => entity.bulkCreate(rows),
-              restore: (id) => entity.restore(id),
+          export function createShopApi(token) {
+            const headers = {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             };
-          }
 
-          export function createApi(token) {
-            const client = createAppClient(token);
-            return {
-              client,
-              appSettings: makeEntityApi(client, "AppSettings"),
-              darkhwast: makeEntityApi(client, "Darkhwast"),
-              partnershipTx: makeEntityApi(client, "PartnershipTx"),
-              orderLineItem: makeEntityApi(client, "OrderLineItem"),
-              orders: makeEntityApi(client, "Order"),
-              hisabAccount: makeEntityApi(client, "HisabAccount"),
-            };
-          }
-          EOF
-
-          cat << 'EOF' > src/api/restFallback.js
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
-
-          export async function restEntityRequest(entityName, method, token, { path = "", query, body } = {}) {
-            const url = new URL(`${BASE_URL}/entities/${entityName}${path}`);
-            if (query) {
-              Object.entries(query).forEach(([k, v]) => {
-                if (v !== undefined && v !== null) {
-                  url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
-                }
+            async function request(path, { method = "GET", query, body } = {}) {
+              if (!API_BASE) throw new Error("VITE_SHOP_API_URL set nahi hai");
+              const url = new URL(`${API_BASE}${path}`);
+              if (query) {
+                Object.entries(query).forEach(([k, v]) => {
+                  if (v !== undefined && v !== null) {
+                    url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
+                  }
+                });
+              }
+              const res = await fetch(url.toString(), {
+                method,
+                headers,
+                body: body ? JSON.stringify(body) : undefined,
               });
+              if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status}`);
+              return res.status === 204 ? null : res.json();
             }
 
-            const res = await fetch(url.toString(), {
-              method,
-              headers: {
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: body ? JSON.stringify(body) : undefined,
+            const entity = (name) => ({
+              list: (query) => request(`/entities/${name}`, { query }),
+              get: (id) => request(`/entities/${name}/${id}`),
+              create: (data) => request(`/entities/${name}`, { method: "POST", body: data }),
+              update: (id, data) => request(`/entities/${name}/${id}`, { method: "PUT", body: data }),
+              delete: (id) => request(`/entities/${name}/${id}`, { method: "DELETE" }),
+              bulkCreate: (rows) => request(`/entities/${name}/bulk`, { method: "POST", body: rows }),
+              bulkUpdate: (rows) => request(`/entities/${name}/bulk`, { method: "PUT", body: rows }),
+              updateMany: (query, data) => request(`/entities/${name}/update-many`, { method: "PATCH", query, body: data }),
+              restore: (id) => request(`/entities/${name}/${id}/restore`, { method: "PUT" }),
             });
 
-            if (!res.ok) throw new Error(`${entityName} ${method} failed: ${res.status}`);
-            return res.status === 204 ? null : res.json();
+            return {
+              request,
+              appSettings: entity("AppSettings"),
+              darkhwast: entity("Darkhwast"),
+              partnershipTx: entity("PartnershipTx"),
+              orderLineItem: entity("OrderLineItem"),
+              orders: entity("Order"),
+              hisabAccount: entity("HisabAccount"),
+            };
           }
           EOF
 
@@ -328,7 +326,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Unpack zip, add Base44 API, Carry Over and Shop Setup Checklist"
+            git commit -m "Remove Base44, add REST API, Carry Over and Shop Setup Checklist"
             git push origin HEAD:main
           fi
 
