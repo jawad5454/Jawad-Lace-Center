@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronLeft, Upload, FileSpreadsheet, Check, Loader2, AlertTriangle, Database } from "lucide-react";
 import * as XLSX from "xlsx";
-import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import { dateKey, fmtNum } from "@/lib/partnershipCalc";
 

@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 
-import { base44 } from "@/api/base44Client";
 import { Plus, ScanLine, Check } from "lucide-react";
 import { getColorsForCategory, getColorBg, getContrastTextColor } from "@/lib/colors";
 import { loadSettings, DEFAULT_SETTINGS } from "@/lib/settings";

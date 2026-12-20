@@ -1,7 +1,6 @@
 import { useState, useRef } from "react";
 import { motion } from "framer-motion";
 import { Upload, Loader2, Check, X, Link2, Image as ImageIcon, Eye, Sparkles } from "lucide-react";
-import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import BottomSheetSelect from "@/components/ui/BottomSheetSelect";
 

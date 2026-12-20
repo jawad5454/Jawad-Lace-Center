@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { base44 } from "@/api/base44Client";
 import { Eye, Loader2, Paperclip, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";

@@ -121,7 +121,6 @@ export function getDirtyIds() {
 export async function syncDirtyItems() {
   const ids = getDirtyIds();
   if (ids.length === 0) return { synced: 0, remaining: 0 };
-  const { base44 } = await import("@/api/base44Client");
   const map = getCacheMap();
 
   const buildUpdate = (item) => ({

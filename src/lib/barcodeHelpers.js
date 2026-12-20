@@ -1,4 +1,3 @@
-import { base44 } from "@/api/base44Client";
 
 // Generate a deterministic, short, typable code for an item+color.
 export function generateCodeValue(itemId, color = "") {

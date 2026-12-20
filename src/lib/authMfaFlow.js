@@ -1,4 +1,3 @@
-import { base44 } from '@/api/base44Client';
 import { appParams } from '@/lib/app-params';
 
 // The app's own MFA: sign-in challenge, enrollment and factor management, against the app's

@@ -1,4 +1,3 @@
-import { base44 } from "@/api/base44Client";
 import { db } from "@/lib/offlineDb";
 
 // NOTE: Customer orders (Online/New) are intentionally decoupled from stock.

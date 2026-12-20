@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import { base44 } from "@/api/base44Client";
 import { Users, Wallet, AlertCircle, Loader2, Briefcase } from "lucide-react";
 
 const fmtNum = (n) => (n == null ? "—" : Number(n || 0).toLocaleString());

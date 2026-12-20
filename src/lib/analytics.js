@@ -1,4 +1,3 @@
-import { base44 } from "@/api/base44Client";
 
 const STORAGE_KEY = "stockmaster_analytics";
 const MAX_EVENTS = 500;

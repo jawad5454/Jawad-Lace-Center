@@ -1,5 +1,4 @@
 import { appParams } from '@/lib/app-params';
-import { base44 } from '@/api/base44Client';
 
 function authPath(suffix) {
   if (!/^[a-f0-9]{24}$/i.test(appParams.appId)) throw new Error('Invalid app ID');
