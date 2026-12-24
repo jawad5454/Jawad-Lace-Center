@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { LayoutDashboard, Scissors, CircleDot, Gem, LogOut, Menu, X, Settings, WifiOff, CloudUpload, Receipt, Wallet, Users, ShoppingBag, FileText, Megaphone, History, Briefcase, Info, Phone, PackageCheck, Mic, ClipboardCheck } from "lucide-react";
 
 import { useState, useEffect } from "react";
+import { base44 } from "@/api/base44Client";
 import { useLanguage } from "@/lib/i18n";
 import BranchSelector from "@/components/stock/BranchSelector";
 import { useBranch } from "@/lib/branchContext";

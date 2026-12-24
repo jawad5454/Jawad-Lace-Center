@@ -3,6 +3,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { base44 } from "@/api/base44Client";
 import {
   Loader2, Check, Plus, Camera, Image as ImageIcon, RotateCcw,
   ScanLine, AlertCircle, Crosshair, Save, Layers, RefreshCw,

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/offlineDb";
+import { base44 } from "@/api/base44Client";
 import { loadSettings, saveSettings, DEFAULT_SETTINGS } from "@/lib/settings";
 import { useLanguage } from "@/lib/i18n";
 import { useBranch } from "@/lib/branchContext";

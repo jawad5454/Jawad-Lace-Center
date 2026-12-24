@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { base44 } from "@/api/base44Client";
 import { Printer, MessageCircle } from "lucide-react";
 import { getColorBg, getContrastTextColor, getColorEmojiForName } from "@/lib/colors";
 import BluetoothPrintButton from "@/components/printer/BluetoothPrintButton";

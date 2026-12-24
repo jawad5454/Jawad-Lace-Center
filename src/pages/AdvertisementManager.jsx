@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, Plus, Sparkles, Trash2, Loader2, Megaphone, Power, Pencil, Monitor, ShoppingBag, Layers } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import AdEditorSheet from "@/components/ads/AdEditorSheet";
 import GenerateAdsDialog from "@/components/ads/GenerateAdsDialog";

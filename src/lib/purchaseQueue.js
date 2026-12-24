@@ -1,3 +1,4 @@
+import { base44 } from "@/api/base44Client";
 
 /**
  * Offline layer for kharidari (purchases) and the generated bill.

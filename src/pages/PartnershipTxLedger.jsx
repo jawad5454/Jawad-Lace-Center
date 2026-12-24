@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronLeft, Plus, Trash2, Loader2, Check, Filter } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import BottomSheetSelect from "@/components/ui/BottomSheetSelect";
 import { dateKey, todayKey, fmtNum } from "@/lib/partnershipCalc";

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import BackButton from "@/components/BackButton";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import { ArrowRight, Receipt, Send, Plus, Trash2, Loader2, Printer, CheckCircle2, Circle, Calendar } from "lucide-react";
 import AddSupplierDialog from "@/components/stock/AddSupplierDialog";

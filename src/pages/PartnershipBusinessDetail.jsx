@@ -5,6 +5,7 @@ import {
   Users, Wallet, TrendingUp, TrendingDown, Briefcase, Plus, ArrowRight,
   Settings2, Share2, FileText, ChevronLeft, Loader2, Calendar, Scale, ShieldAlert,
 } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 import { computeShares, computeNetAssets, aggregateTx, distributePL, todayKey, monthStartKey, fmtNum, dateKey } from "@/lib/partnershipCalc";
 
 export default function PartnershipBusinessDetail() {

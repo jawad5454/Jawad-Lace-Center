@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronLeft, Loader2, Plus, Trash2, Link2, Copy, Check, Eye, UserPlus, ShieldAlert, UserCheck } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 import { computeShares, fmtNum } from "@/lib/partnershipCalc";
 

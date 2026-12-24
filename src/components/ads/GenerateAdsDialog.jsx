@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { X, Sparkles, Loader2, Check, Image as ImageIcon } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 
 const OVERLAY_BY_STYLE = {

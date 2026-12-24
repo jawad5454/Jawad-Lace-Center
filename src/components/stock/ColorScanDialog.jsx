@@ -3,6 +3,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { base44 } from "@/api/base44Client";
 import { uploadFile } from "@/lib/fileUpload";
 import { ScanLine, Loader2, Check, RotateCcw, Plus, Camera, Image as ImageIcon, Crop, ArrowLeft, Package, AlertCircle, Layers } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";

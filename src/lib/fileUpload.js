@@ -1,3 +1,4 @@
+import { base44 } from "@/api/base44Client";
 
 // Auto-enhance: white balance, contrast stretch, saturation boost, subtle sharpen.
 // Makes ordinary product photos look closer to polished catalog shots while

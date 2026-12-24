@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import BackButton from "@/components/BackButton";
+import { base44 } from "@/api/base44Client";
 import { ArrowRight, Search, History as HistoryIcon, Loader2, ChevronRight, Package, Receipt, Users, Wallet, ShoppingBag, FileText, RotateCcw } from "lucide-react";
 import ActivityList from "@/components/history/ActivityList";
 

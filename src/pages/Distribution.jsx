@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import BackButton from "@/components/BackButton";
+import { base44 } from "@/api/base44Client";
 import { ArrowRight, PackageCheck, Layers } from "lucide-react";
 import { getColorBg, getContrastTextColor } from "@/lib/colors";
 import BranchBadge from "@/components/stock/BranchBadge";

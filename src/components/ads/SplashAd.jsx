@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Gem, X } from "lucide-react";
+import { base44 } from "@/api/base44Client";
 
 const SESSION_KEY = "splash_ad_shown";
 

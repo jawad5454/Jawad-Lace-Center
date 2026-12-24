@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Sparkles, RefreshCw, Trash2, Brain } from "lucide-react";
 import { getUsageSummary, clearAnalytics } from "@/lib/analytics";
+import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 
 const FEATURE_LABELS = {

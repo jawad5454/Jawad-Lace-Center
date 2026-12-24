@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Upload, ImageIcon, Loader2, CheckCircle2, X, ImagePlus, ArrowRight, Crown, Copy } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast";
+import { base44 } from "@/api/base44Client";
 import { uploadFile } from "@/lib/fileUpload";
 import { updateCachedItem } from "@/lib/offlineCache";
 import { propagateItemToBranches } from "@/lib/branchSync";

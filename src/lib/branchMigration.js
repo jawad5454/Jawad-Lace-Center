@@ -1,3 +1,4 @@
+import { base44 } from "@/api/base44Client";
 
 const BRANCH_NO_1_NAME = "Branch No 1";
 

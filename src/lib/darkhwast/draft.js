@@ -1,3 +1,4 @@
+import { base44 } from "@/api/base44Client";
 
 /** Saaf satair: khali lines aur extra spaces hatata hai. */
 const clean = (text) => String(text || "").replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").trim();

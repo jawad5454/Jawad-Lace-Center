@@ -6,6 +6,7 @@ import {
   Wallet, FileSpreadsheet, Settings2, ArrowRight, Sparkles, ShieldCheck, Info, Loader2,
 } from "lucide-react";
 import BackButton from "@/components/BackButton";
+import { base44 } from "@/api/base44Client";
 import { aggregateTx, todayKey, monthStartKey, fmtNum } from "@/lib/partnershipCalc";
 
 export default function Partnership() {

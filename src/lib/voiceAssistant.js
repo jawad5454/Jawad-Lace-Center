@@ -1,6 +1,7 @@
 // Voice assistant: speech-to-text (browser API), intent parsing (local + LLM fallback), text-to-speech (browser API)
 // The local parser is comprehensive and works WITHOUT any credits or integration.
 // The LLM fallback is only used for complex queries the local parser can't handle.
+import { base44 } from "@/api/base44Client";
 
 // --- Urdu numeral conversion ---
 const urduNumerals = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9', '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
