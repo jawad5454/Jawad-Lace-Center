@@ -16,7 +16,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unpack zip, remove Base44, add REST API, Carry Over & Setup Checklist
+      - name: Unpack zip, add Base44 API, Auto Carry Over, MM Reports & Setup Checklist
         run: |
           set -e
 
@@ -33,172 +33,348 @@ jobs:
             rmdir "$NESTED_DIR" 2>/dev/null || true
           fi
 
-          # Base44 files aur purani references hatao
-          rm -f src/api/base44Client.js src/api/restFallback.js
-          if [ -f package.json ]; then
-            node -e '
-              const fs = require("fs");
-              const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-              if (pkg.dependencies && pkg.dependencies["@base44/sdk"]) delete pkg.dependencies["@base44/sdk"];
-              if (pkg.devDependencies && pkg.devDependencies["@base44/sdk"]) delete pkg.devDependencies["@base44/sdk"];
-              fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-            '
-          fi
-
-          find src -type f \( -name "*.js" -o -name "*.jsx" -o -name "*.ts" -o -name "*.tsx" \) 2>/dev/null | while read -r f; do
-            sed -i '/@base44\/sdk/d; /base44Client/d; /restFallback/d; /createClient/d' "$f" || true
-          done
-
           mkdir -p src/api src/lib src/components/mm
 
-          cat << 'EOF' > src/api/shopApi.js
-          const API_BASE = (import.meta?.env?.VITE_SHOP_API_URL || "").replace(/\/+$/, "");
+          cat << 'EOF' > src/api/base44Client.js
+          import { createClient } from "@base44/sdk";
 
-          export function createShopApi(token) {
-            const headers = {
-              "Content-Type": "application/json",
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
+          const APP_ID = "6b26ca52fe9f5cead16bdfcc";
+
+          export function createAppClient(token) {
+            return createClient({
+              appId: APP_ID,
+              baseUrl: BASE_URL,
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            });
+          }
+
+          function makeEntityApi(client, entityName) {
+            const entity = client.entities[entityName];
+            return {
+              list: ({ q, limit = 500, skip = 0, sortBy = "-created_date" } = {}) =>
+                entity.list({ q, limit, skip, sort_by: sortBy }),
+              get: (id) => entity.get(id),
+              create: (data) => entity.create(data),
+              update: (id, data) => entity.update(id, data),
+              delete: (id) => entity.delete(id),
+              deleteMany: (filter) => entity.deleteMany(filter),
+              bulkCreate: (rows) => entity.bulkCreate(rows),
+              restore: (id) => entity.restore(id),
             };
+          }
 
-            async function request(path, { method = "GET", query, body } = {}) {
-              if (!API_BASE) throw new Error("VITE_SHOP_API_URL set nahi hai");
-              const url = new URL(`${API_BASE}${path}`);
-              if (query) {
-                Object.entries(query).forEach(([k, v]) => {
-                  if (v !== undefined && v !== null) {
-                    url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
-                  }
-                });
-              }
-              const res = await fetch(url.toString(), {
-                method,
-                headers,
-                body: body ? JSON.stringify(body) : undefined,
+          export function createApi(token) {
+            const client = createAppClient(token);
+            return {
+              client,
+              appSettings: makeEntityApi(client, "AppSettings"),
+              darkhwast: makeEntityApi(client, "Darkhwast"),
+              partnershipTx: makeEntityApi(client, "PartnershipTx"),
+              orderLineItem: makeEntityApi(client, "OrderLineItem"),
+              orders: makeEntityApi(client, "Order"),
+              hisabAccount: makeEntityApi(client, "HisabAccount"),
+            };
+          }
+          EOF
+
+          cat << 'EOF' > src/api/restFallback.js
+          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
+
+          export async function restEntityRequest(entityName, method, token, { path = "", query, body } = {}) {
+            const url = new URL(`${BASE_URL}/entities/${entityName}${path}`);
+            if (query) {
+              Object.entries(query).forEach(([k, v]) => {
+                if (v !== undefined && v !== null) {
+                  url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
+                }
               });
-              if (!res.ok) throw new Error(`${method} ${path} failed: ${res.status}`);
-              return res.status === 204 ? null : res.json();
             }
 
-            const entity = (name) => ({
-              list: (query) => request(`/entities/${name}`, { query }),
-              get: (id) => request(`/entities/${name}/${id}`),
-              create: (data) => request(`/entities/${name}`, { method: "POST", body: data }),
-              update: (id, data) => request(`/entities/${name}/${id}`, { method: "PUT", body: data }),
-              delete: (id) => request(`/entities/${name}/${id}`, { method: "DELETE" }),
-              bulkCreate: (rows) => request(`/entities/${name}/bulk`, { method: "POST", body: rows }),
-              bulkUpdate: (rows) => request(`/entities/${name}/bulk`, { method: "PUT", body: rows }),
-              updateMany: (query, data) => request(`/entities/${name}/update-many`, { method: "PATCH", query, body: data }),
-              restore: (id) => request(`/entities/${name}/${id}/restore`, { method: "PUT" }),
+            const res = await fetch(url.toString(), {
+              method,
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              body: body ? JSON.stringify(body) : undefined,
             });
 
-            return {
-              request,
-              appSettings: entity("AppSettings"),
-              darkhwast: entity("Darkhwast"),
-              partnershipTx: entity("PartnershipTx"),
-              orderLineItem: entity("OrderLineItem"),
-              orders: entity("Order"),
-              hisabAccount: entity("HisabAccount"),
-            };
+            if (!res.ok) throw new Error(`${entityName} ${method} failed: ${res.status}`);
+            return res.status === 204 ? null : res.json();
           }
           EOF
 
           cat << 'EOF' > src/lib/hisabDefaults.js
           /**
-           * Account Balance Carry Over
-           * Calculates balance before and through a selected period.
-           * No duplicate carry-over transactions are created.
+           * Money Manager Helpers:
+           * 1) Carry Over (month & year, no duplicate tx)
+           * 2) Monthly -> Weekly dropdown grouping
+           * 3) Stats without transfer-expense + per-account breakdown
+           * 4) Evening cash-in-hand auto-settlement (ALBURAQ -> Dokandari, Profit -> JAWAD AHMAD)
            */
 
-          export const getAccountCarryOver = (
-            account,
-            transactions,
-            periodStart
-          ) => {
-            const openingBalance = Number(account.starting_balance) || 0;
+          const normalizeDate = (d) => {
+            if (!d) return "";
+            const s = String(d).trim();
+            return s.length >= 10 ? s.slice(0, 10) : s;
+          };
 
-            let carryOver = openingBalance;
+          const getTxFromId = (tx) => tx.from_account_id ?? tx.account_id ?? tx.accountId ?? null;
+          const getTxToId = (tx) => tx.to_account_id ?? tx.toAccountId ?? null;
+          const isTransferTx = (tx) => {
+            const t = String(tx?.type || "").toLowerCase();
+            return t === "transfer" || t === "transfer-out" || t === "transfer_out" || t === "transfer-in" || t === "transfer_in";
+          };
 
-            for (const tx of transactions) {
-              if (!tx.date || tx.date >= periodStart) continue;
+          export const getPeriodRange = (mode = "month", anchorDate = new Date()) => {
+            const d = anchorDate instanceof Date ? anchorDate : new Date(anchorDate);
+            const y = d.getFullYear();
+            const m = d.getMonth();
 
-              const amount = Number(tx.amount) || 0;
-
-              if (
-                tx.type === "income" &&
-                tx.to_account_id === account.id
-              ) {
-                carryOver += amount;
-              }
-
-              if (
-                tx.type === "expense" &&
-                tx.from_account_id === account.id
-              ) {
-                carryOver -= amount;
-              }
-
-              if (tx.type === "transfer") {
-                if (tx.from_account_id === account.id) {
-                  carryOver -= amount;
-                }
-
-                if (tx.to_account_id === account.id) {
-                  carryOver += amount;
-                }
-              }
+            if (mode === "year") {
+              return { periodStart: `${y}-01-01`, periodEnd: `${y}-12-31`, label: `${y}` };
             }
 
+            const lastDay = new Date(y, m + 1, 0).getDate();
+            const mm = String(m + 1).padStart(2, "0");
+            const dd = String(lastDay).padStart(2, "0");
+            return { periodStart: `${y}-${mm}-01`, periodEnd: `${y}-${mm}-${dd}`, label: `${y}-${mm}` };
+          };
+
+          export const getAccountCarryOver = (account, transactions = [], periodStart) => {
+            const openingBalance = Number(account?.starting_balance) || 0;
+            if (!periodStart) return openingBalance;
+
+            let carryOver = openingBalance;
+            const accId = account.id;
+
+            for (const tx of transactions) {
+              const txDate = normalizeDate(tx?.date);
+              if (!txDate || txDate >= periodStart) continue;
+
+              const amount = Number(tx.amount) || 0;
+              const type = String(tx.type || "").toLowerCase();
+              const fromId = getTxFromId(tx);
+              const toId = getTxToId(tx);
+
+              if (type === "income" && toId === accId) carryOver += amount;
+              else if (type === "expense" && fromId === accId) carryOver -= amount;
+              else if (isTransferTx(tx)) {
+                if (fromId === accId) carryOver -= amount;
+                if (toId === accId) carryOver += amount;
+              }
+            }
             return carryOver;
           };
 
-          export const getAccountPeriodBalance = (
-            account,
-            transactions,
-            periodStart,
-            periodEnd
-          ) => {
-            let balance = getAccountCarryOver(
-              account,
-              transactions,
-              periodStart
-            );
+          export const getAccountPeriodBalance = (account, transactions = [], periodStart, periodEnd) => {
+            const openingBalance = getAccountCarryOver(account, transactions, periodStart);
+            let periodNet = 0;
+            const accId = account.id;
 
             for (const tx of transactions) {
-              if (!tx.date) continue;
-
-              if (tx.date < periodStart || tx.date > periodEnd) {
-                continue;
-              }
+              const txDate = normalizeDate(tx?.date);
+              if (!txDate) continue;
+              if (periodStart && txDate < periodStart) continue;
+              if (periodEnd && txDate > periodEnd) continue;
 
               const amount = Number(tx.amount) || 0;
+              const type = String(tx.type || "").toLowerCase();
+              const fromId = getTxFromId(tx);
+              const toId = getTxToId(tx);
 
-              if (
-                tx.type === "income" &&
-                tx.to_account_id === account.id
-              ) {
-                balance += amount;
-              }
-
-              if (
-                tx.type === "expense" &&
-                tx.from_account_id === account.id
-              ) {
-                balance -= amount;
-              }
-
-              if (tx.type === "transfer") {
-                if (tx.from_account_id === account.id) {
-                  balance -= amount;
-                }
-
-                if (tx.to_account_id === account.id) {
-                  balance += amount;
-                }
+              if (type === "income" && toId === accId) periodNet += amount;
+              else if (type === "expense" && fromId === accId) periodNet -= amount;
+              else if (isTransferTx(tx)) {
+                if (fromId === accId) periodNet -= amount;
+                if (toId === accId) periodNet += amount;
               }
             }
 
-            return balance;
+            return { openingBalance, periodNet, closingBalance: openingBalance + periodNet };
+          };
+
+          export const buildAutoCarryOverSummary = (accounts = [], transactions = [], mode = "month", anchorDate = new Date()) => {
+            const { periodStart, periodEnd, label } = getPeriodRange(mode, anchorDate);
+            const rows = accounts.map((acc) => {
+              const stats = getAccountPeriodBalance(acc, transactions, periodStart, periodEnd);
+              return {
+                accountId: acc.id,
+                name: acc.name,
+                mode,
+                periodLabel: label,
+                periodStart,
+                periodEnd,
+                openingBalance: stats.openingBalance,
+                periodNet: stats.periodNet,
+                closingBalance: stats.closingBalance,
+                nextPeriodOpeningBalance: stats.closingBalance,
+              };
+            });
+
+            return {
+              mode,
+              periodLabel: label,
+              periodStart,
+              periodEnd,
+              rows,
+              totalOpening: rows.reduce((s, r) => s + r.openingBalance, 0),
+              totalClosing: rows.reduce((s, r) => s + r.closingBalance, 0),
+            };
+          };
+
+          /**
+           * Monthly -> Weekly report buckets for a selected YYYY-MM month
+           */
+          export const getMonthlyWeeklyBreakdown = (monthKey, transactions = []) => {
+            const [yearStr, monthStr] = String(monthKey || "").split("-");
+            const y = Number(yearStr);
+            const m = Number(monthStr);
+            if (!y || !m) return [];
+
+            const lastDay = new Date(y, m, 0).getDate();
+            const weeks = [];
+            let weekNum = 1;
+
+            for (let startDay = 1; startDay <= lastDay; startDay += 7) {
+              const endDay = Math.min(startDay + 6, lastDay);
+              const startDate = `${y}-${String(m).padStart(2, "0")}-${String(startDay).padStart(2, "0")}`;
+              const endDate = `${y}-${String(m).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
+
+              const weekTx = transactions.filter((tx) => {
+                const d = normalizeDate(tx?.date);
+                return d >= startDate && d <= endDate;
+              });
+
+              const income = weekTx
+                .filter((tx) => String(tx.type || "").toLowerCase() === "income")
+                .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
+
+              const expenseExcludingTransfers = weekTx
+                .filter((tx) => String(tx.type || "").toLowerCase() === "expense" && !isTransferTx(tx))
+                .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
+
+              weeks.push({
+                week: weekNum,
+                label: `Week ${weekNum} (${startDate} to ${endDate})`,
+                startDate,
+                endDate,
+                income,
+                expense: expenseExcludingTransfers,
+                net: income - expenseExcludingTransfers,
+                transactions: weekTx,
+              });
+              weekNum += 1;
+            }
+            return weeks;
+          };
+
+          /**
+           * Stats breakdown: excludes transfer expenses from totals,
+           * and computes separate metrics per selected / configured account.
+           */
+          export const getAccountStatsBreakdown = (accounts = [], transactions = [], selectedAccountIds = []) => {
+            const targetAccounts =
+              Array.isArray(selectedAccountIds) && selectedAccountIds.length > 0
+                ? accounts.filter((a) => selectedAccountIds.includes(a.id) || selectedAccountIds.includes(a.name))
+                : accounts;
+
+            return targetAccounts.map((acc) => {
+              let income = 0;
+              let expense = 0;
+              let transferIn = 0;
+              let transferOut = 0;
+
+              for (const tx of transactions) {
+                const amt = Number(tx.amount) || 0;
+                const type = String(tx.type || "").toLowerCase();
+                const fromId = getTxFromId(tx);
+                const toId = getTxToId(tx);
+
+                if (type === "income" && (toId === acc.id || toId === acc.name)) income += amt;
+                else if (type === "expense" && !isTransferTx(tx) && (fromId === acc.id || fromId === acc.name)) expense += amt;
+                else if (isTransferTx(tx)) {
+                  if (fromId === acc.id || fromId === acc.name) transferOut += amt;
+                  if (toId === acc.id || toId === acc.name) transferIn += amt;
+                }
+              }
+
+              const opening = Number(acc.starting_balance) || 0;
+              const balance = opening + income - expense + transferIn - transferOut;
+
+              return {
+                accountId: acc.id,
+                name: acc.name,
+                income,
+                expense, // transfer expense intentionally excluded
+                transferIn,
+                transferOut,
+                balance,
+              };
+            });
+          };
+
+          /**
+           * Evening Cash-in-Hand Auto Settlement:
+           * 1) Transfers Today Sale Real from ALBURAQ to Dokandari for that date
+           * 2) Records Income from Profit under JAWAD AHMAD (category: "Profit")
+           * Uses deterministic settlement_key to prevent duplicate entries.
+           */
+          export const buildEveningCashSettlement = ({
+            date,
+            cashInHand,
+            todaySaleReal,
+            profitAmount = 0,
+            accounts = [],
+          }) => {
+            const day = normalizeDate(date);
+            const saleReal = Math.max(0, Number(todaySaleReal) || 0);
+            const profit = Math.max(0, Number(profitAmount) || 0);
+            const cash = Math.max(0, Number(cashInHand) || 0);
+
+            const byName = (needle) =>
+              accounts.find((a) => String(a.name || "").toLowerCase().includes(needle.toLowerCase()));
+
+            const alburaq = byName("alburaq") || { id: "ALBURAQ", name: "ALBURAQ" };
+            const dokandari = byName("dokandari") || { id: "DOKANDARI", name: "Dokandari" };
+            const jawad = byName("jawad ahmad") || byName("jawad") || { id: "JAWAD_AHMAD", name: "JAWAD AHMAD" };
+
+            const entries = [];
+
+            if (saleReal > 0) {
+              entries.push({
+                settlement_key: `settle_sale_${day}`,
+                date: day,
+                type: "transfer",
+                category: "Dokandari",
+                from_account_id: alburaq.id,
+                to_account_id: dokandari.id,
+                amount: saleReal,
+                note: `Auto evening settlement: Today Sale Real (Cash in hand: ${cash})`,
+              });
+            }
+
+            if (profit > 0) {
+              entries.push({
+                settlement_key: `settle_profit_${day}`,
+                date: day,
+                type: "income",
+                category: "Profit",
+                from_account_id: alburaq.id,
+                to_account_id: jawad.id,
+                amount: profit,
+                note: `Auto evening settlement: Income from Profit (${day})`,
+              });
+            }
+
+            return {
+              date: day,
+              cashInHand: cash,
+              todaySaleReal: saleReal,
+              profitAmount: profit,
+              entries,
+            };
           };
           EOF
 
@@ -307,17 +483,86 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > src/components/mm/MMEveningSettlementCard.jsx
+          import React, { useState } from "react";
+          import { buildEveningCashSettlement } from "@/lib/hisabDefaults";
+
+          export default function MMEveningSettlementCard({
+            accounts = [],
+            todaySaleReal = 0,
+            defaultProfit = 0,
+            onApplySettlement,
+          }) {
+            const today = new Date().toISOString().slice(0, 10);
+            const [date, setDate] = useState(today);
+            const [cashInHand, setCashInHand] = useState("");
+            const [profitAmount, setProfitAmount] = useState(String(defaultProfit || ""));
+            const [statusMsg, setStatusMsg] = useState("");
+
+            const handleRun = (e) => {
+              e.preventDefault();
+              const plan = buildEveningCashSettlement({
+                date,
+                cashInHand: Number(cashInHand) || 0,
+                todaySaleReal: Number(todaySaleReal) || 0,
+                profitAmount: Number(profitAmount) || 0,
+                accounts,
+              });
+              if (onApplySettlement) {
+                onApplySettlement(plan);
+              }
+              setStatusMsg(`Ready: ${plan.entries.length} auto entry for ${date}`);
+            };
+
+            return (
+              <form onSubmit={handleRun} className="bg-card border border-border rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <strong className="text-xs font-extrabold">Evening Cash Auto-Settlement</strong>
+                  <span className="text-[11px] text-muted-foreground">Sale Real: {Number(todaySaleReal || 0).toLocaleString()}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs" />
+                  <input type="number" value={cashInHand} onChange={(e) => setCashInHand(e.target.value)} placeholder="Cash in Hand" className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs font-bold" />
+                  <input type="number" value={profitAmount} onChange={(e) => setProfitAmount(e.target.value)} placeholder="Profit" className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs font-bold" />
+                </div>
+                <button type="submit" className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                  Auto Transfer (ALBURAQ → Dokandari & Profit → JAWAD AHMAD)
+                </button>
+                {statusMsg && <div className="text-[11px] text-emerald-700 font-semibold">{statusMsg}</div>}
+              </form>
+            );
+          }
+          EOF
+
           node -e '
           const fs = require("fs");
-          const p = "src/components/mm/MMMoreView.jsx";
-          if (fs.existsSync(p)) {
-            let s = fs.readFileSync(p, "utf8");
+
+          const morePath = "src/components/mm/MMMoreView.jsx";
+          if (fs.existsSync(morePath)) {
+            let s = fs.readFileSync(morePath, "utf8");
             if (!s.includes("MMShopSetupView")) {
               s = s.replace(/(import\s+MMConfigPage[^\n]*\n)/, "$1import MMShopSetupView from \"./MMShopSetupView\";\n");
               s = s.replace(/(const\s+\[configOpen,\s*setConfigOpen\]\s*=\s*useState\(false\);)/, "$1\n  const [setupOpen, setSetupOpen] = useState(false);");
               s = s.replace(/(<MMConfigPage[^>]*\/>)/, "$1\n      {setupOpen && <MMShopSetupView onClose={() => setSetupOpen(false)} />}");
               s = s.replace(/(<button[^>]*setConfigOpen\(true\)[^>]*>)/, "<button type=\"button\" onClick={() => setSetupOpen(true)} className=\"w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold mb-2\">Naye Dukan Setup Checklist</button>\n        $1");
-              fs.writeFileSync(p, s);
+              fs.writeFileSync(morePath, s);
+            }
+          }
+
+          const candidates = [
+            "src/pages/Hisab.jsx",
+            "src/components/mm/Hisab.jsx",
+            "src/components/Hisab.jsx",
+            "src/components/mm/MMStatsView.jsx",
+            "src/components/mm/MMTransView.jsx",
+          ];
+          for (const p of candidates) {
+            if (fs.existsSync(p)) {
+              let h = fs.readFileSync(p, "utf8");
+              if (!h.includes("getMonthlyWeeklyBreakdown")) {
+                h = "import { buildAutoCarryOverSummary, getAccountCarryOver, getAccountPeriodBalance, getMonthlyWeeklyBreakdown, getAccountStatsBreakdown, buildEveningCashSettlement } from \"@/lib/hisabDefaults\";\n" + h;
+                fs.writeFileSync(p, h);
+              }
             }
           }
           '
@@ -326,7 +571,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Remove Base44, add REST API, Carry Over and Shop Setup Checklist"
+            git commit -m "Unpack zip, add Base44 API, Auto Carry Over, MM reports, settlement and Setup Checklist"
             git push origin HEAD:main
           fi
 
