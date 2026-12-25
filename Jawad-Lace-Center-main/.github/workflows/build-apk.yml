@@ -6,9 +6,6 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,515 +13,725 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unpack zip, fix src, add API, Carry Over, Settlement & Setup
+      - name: Extract project zip and apply offline + Money Manager features
         run: |
           set -e
-
-          if [ -f src ]; then
-            mv src src.file.bak
+          if [ -f "jawadlacecenter.zip" ]; then
+            unzip -o jawadlacecenter.zip
           fi
+          rm -rf dist
+          mkdir -p src/lib src/components/mm src/api src/pages
 
-          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1 || true)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting: $ZIP_FILE"
-            unzip -o "$ZIP_FILE" -d .
-            rm -f "$ZIP_FILE"
-          fi
+          cat > src/lib/mmCategories.js <<'EOF'
+          export const CORAL = "#EF4444";
+          export const BLUE = "#2563EB";
 
-          if [ -f src ]; then
-            mv src src.zipfile.bak
-          fi
-
-          NESTED_DIR=$(find . -mindepth 1 -maxdepth 1 -type d ! -name ".git" ! -name ".github" ! -name "src" ! -name "android" ! -name "node_modules" | head -n 1 || true)
-          if [ -n "$NESTED_DIR" ] && [ -f "$NESTED_DIR/package.json" ] && [ ! -f "package.json" ]; then
-            mv "$NESTED_DIR"/* "$NESTED_DIR"/.[!.]* . 2>/dev/null || true
-            rmdir "$NESTED_DIR" 2>/dev/null || true
-          fi
-
-          mkdir -p src/api src/lib src/components/mm
-
-          cat << 'EOF' > src/api/base44Client.js
-          import { createClient } from "@base44/sdk";
-
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
-          const APP_ID = "6b26ca52fe9f5cead16bdfcc";
-
-          export function createAppClient(token) {
-            return createClient({
-              appId: APP_ID,
-              baseUrl: BASE_URL,
-              headers: token ? { Authorization: `Bearer ${token}` } : {},
-            });
+          export function formatRs(val) {
+            const n = Number(val) || 0;
+            return "Rs " + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
           }
 
-          function makeEntityApi(client, entityName) {
-            const entity = client.entities[entityName];
-            return {
-              list: ({ q, limit = 500, skip = 0, sortBy = "-created_date" } = {}) =>
-                entity.list({ q, limit, skip, sort_by: sortBy }),
-              get: (id) => entity.get(id),
-              create: (data) => entity.create(data),
-              update: (id, data) => entity.update(id, data),
-              delete: (id) => entity.delete(id),
-              deleteMany: (filter) => entity.deleteMany(filter),
-              bulkCreate: (rows) => entity.bulkCreate(rows),
-              restore: (id) => entity.restore(id),
-            };
+          export function nowLocalInput() {
+            const d = new Date();
+            d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+            return d.toISOString().slice(0, 16);
           }
 
-          export function createApi(token) {
-            const client = createAppClient(token);
-            return {
-              client,
-              appSettings: makeEntityApi(client, "AppSettings"),
-              darkhwast: makeEntityApi(client, "Darkhwast"),
-              partnershipTx: makeEntityApi(client, "PartnershipTx"),
-              orderLineItem: makeEntityApi(client, "OrderLineItem"),
-              orders: makeEntityApi(client, "Order"),
-              hisabAccount: makeEntityApi(client, "HisabAccount"),
-            };
-          }
+          export const DEFAULT_EXPENSE_CATEGORIES = [
+            { category: "R100%POSSIBLE", subcategories: [], savings: "100" },
+            { category: "R50%POSSIBLE", subcategories: ["Lunch", "Child's", "House Expenses", "Others", "Self Development"], savings: "50" },
+            { category: "R0%POSSIBLE", subcategories: ["Al Buraq Expenses", "Wife", "House Expenses", "Sadaqat", "Internet", "WI-FI Bill", "Self Development", "Home Personal Expenses", "Education"], savings: "0" },
+            { category: "Business", subcategories: [], savings: "0" },
+            { category: "Pension", subcategories: [], savings: "0" },
+            { category: "Lost", subcategories: [], savings: "0" },
+            { category: "Other's", subcategories: [], savings: "0" },
+            { category: "Stock / Lace", subcategories: ["Lace", "Dahga", "Pearl"], savings: "0" },
+            { category: "Shop Expense", subcategories: ["Rent", "Electricity", "Internet"], savings: "0" }
+          ];
+
+          export const DEFAULT_INCOME_CATEGORIES = [
+            { category: "Profit", subcategories: [], savings: "0" },
+            { category: "WI-FI", subcategories: [], savings: "0" },
+            { category: "Other's", subcategories: [], savings: "0" },
+            { category: "Amanats", subcategories: [], savings: "0" },
+            { category: "Gifts", subcategories: [], savings: "0" },
+            { category: "Sale", subcategories: ["Retail", "Wholesale"], savings: "0" }
+          ];
           EOF
 
-          cat << 'EOF' > src/api/restFallback.js
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
+          cat > src/lib/mmTheme.js <<'EOF'
+          export const CORAL = "#EF4444";
+          export const BLUE = "#2563EB";
+          EOF
 
-          export async function restEntityRequest(entityName, method, token, { path = "", query, body } = {}) {
-            const url = new URL(`${BASE_URL}/entities/${entityName}${path}`);
-            if (query) {
-              Object.entries(query).forEach(([k, v]) => {
-                if (v !== undefined && v !== null) {
-                  url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
-                }
-              });
+          cat > src/lib/mmRecurring.js <<'EOF'
+          export function buildTxFromRecurring(r, dateObj) {
+            return {
+              type: r.type || "expense",
+              amount: Number(r.amount) || 0,
+              from_account_name: r.from_account_name || "",
+              to_account_name: r.to_account_name || "",
+              category: r.category || "",
+              subcategory: r.subcategory || "",
+              savings_potential: r.savings_potential || "0",
+              note: r.note || r.label || "",
+              detail: r.detail || "",
+              tag: r.tag || "",
+              date: (dateObj || new Date()).toISOString()
+            };
+          }
+
+          export function advanceDueDate(dateObj, frequency = "monthly", interval = 1, dayOfMonth) {
+            const d = new Date(dateObj);
+            const step = Number(interval) || 1;
+            if (frequency === "daily") d.setDate(d.getDate() + step);
+            else if (frequency === "weekly") d.setDate(d.getDate() + step * 7);
+            else {
+              d.setMonth(d.getMonth() + step);
+              if (dayOfMonth) d.setDate(Math.min(Number(dayOfMonth), 28));
             }
-
-            const res = await fetch(url.toString(), {
-              method,
-              headers: {
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: body ? JSON.stringify(body) : undefined,
-            });
-
-            if (!res.ok) throw new Error(`${entityName} ${method} failed: ${res.status}`);
-            return res.status === 204 ? null : res.json();
+            return d;
           }
           EOF
 
-          cat << 'EOF' > src/lib/hisabDefaults.js
-          const normalizeDate = (d) => {
-            if (!d) return "";
-            const s = String(d).trim();
-            return s.length >= 10 ? s.slice(0, 10) : s;
-          };
+          cat > src/lib/mmDateRange.js <<'EOF'
+          export function computeRange(rangeType, anchorDate, customStart, customEnd, monthStartDay = 1) {
+            const d = new Date(anchorDate || Date.now());
+            if (rangeType === "period" && customStart && customEnd) {
+              return { start: new Date(customStart), end: new Date(customEnd) };
+            }
+            if (rangeType === "annually") {
+              const start = new Date(d.getFullYear(), 0, 1);
+              const end = new Date(d.getFullYear() + 1, 0, 1);
+              return { start, end };
+            }
+            if (rangeType === "weekly") {
+              const day = d.getDay();
+              const diff = d.getDate() - day;
+              const start = new Date(d.getFullYear(), d.getMonth(), diff);
+              const end = new Date(d.getFullYear(), d.getMonth(), diff + 7);
+              return { start, end };
+            }
+            const startDay = Math.max(1, Math.min(28, Number(monthStartDay) || 1));
+            const start = new Date(d.getFullYear(), d.getMonth(), startDay);
+            const end = new Date(d.getFullYear(), d.getMonth() + 1, startDay);
+            return { start, end };
+          }
+          EOF
 
-          const getTxFromId = (tx) => tx.from_account_id ?? tx.account_id ?? tx.accountId ?? null;
-          const getTxToId = (tx) => tx.to_account_id ?? tx.toAccountId ?? null;
-          const isTransferTx = (tx) => {
-            const t = String(tx?.type || "").toLowerCase();
-            return ["transfer", "transfer-out", "transfer_out", "transfer-in", "transfer_in"].includes(t);
-          };
+          cat > src/lib/mmFilter.js <<'EOF'
+          export function applyMMFilter(transactions, filter) {
+            if (!Array.isArray(transactions) || !filter) return transactions || [];
+            return transactions.filter((tx) => {
+              if (filter.type && tx.type !== filter.type) return false;
+              if (filter.category && tx.category !== filter.category) return false;
+              if (filter.categories && Array.isArray(filter.categories) && filter.categories.length > 0) {
+                if (!filter.categories.includes(tx.category)) return false;
+              }
+              if (filter.accounts && Array.isArray(filter.accounts) && filter.accounts.length > 0) {
+                const hitFrom = filter.accounts.includes(tx.from_account_name);
+                const hitTo = filter.accounts.includes(tx.to_account_name);
+                if (!hitFrom && !hitTo) return false;
+              }
+              if (filter.account && tx.from_account_name !== filter.account && tx.to_account_name !== filter.account) return false;
+              return true;
+            });
+          }
+          EOF
 
-          export const SALE_DEDUCTION_RATES = {
+          cat > src/lib/mmSettings.js <<'EOF'
+          import { DEFAULT_EXPENSE_CATEGORIES, DEFAULT_INCOME_CATEGORIES } from "./mmCategories";
+
+          const SUBCAT_KEY = "mm_subcategory_enabled";
+          const CARRY_KEY = "mm_carry_over";
+          const MONTH_START_KEY = "mm_month_start_day";
+          const SETTLE_MODE_KEY = "mm_evening_sale_mode";
+
+          export function getMonthStartDay() {
+            try { return Number(localStorage.getItem(MONTH_START_KEY)) || 1; } catch { return 1; }
+          }
+          export function setMonthStartDay(day) {
+            try { localStorage.setItem(MONTH_START_KEY, String(day || 1)); } catch {}
+          }
+          export function hasPasscode() {
+            try { return Boolean(localStorage.getItem("mm_passcode")); } catch { return false; }
+          }
+          export function getPasscode() {
+            try { return localStorage.getItem("mm_passcode") || ""; } catch { return ""; }
+          }
+          export function getCarryOver() {
+            try {
+              const v = localStorage.getItem(CARRY_KEY);
+              return v === null ? true : v === "1";
+            } catch { return true; }
+          }
+          export function setCarryOver(val) {
+            try { localStorage.setItem(CARRY_KEY, val ? "1" : "0"); } catch {}
+          }
+          export function getSubcategoryEnabled() {
+            try {
+              const v = localStorage.getItem(SUBCAT_KEY);
+              return v === null ? true : v === "1";
+            } catch { return true; }
+          }
+          export function setSubcategoryEnabled(val) {
+            try { localStorage.setItem(SUBCAT_KEY, val ? "1" : "0"); } catch {}
+          }
+          export function getTransferExpenseAccounts() {
+            try { return JSON.parse(localStorage.getItem("mm_transfer_exp_accts") || "[]"); } catch { return []; }
+          }
+          export function getEffectiveTxType(tx, transferExpenseAccounts = []) {
+            if (tx?.type === "transfer") {
+              if (transferExpenseAccounts.includes(tx.to_account_name)) return "expense";
+              if (transferExpenseAccounts.includes(tx.from_account_name)) return "income";
+            }
+            return tx?.type || "expense";
+          }
+          export function getEffectiveExpenseCategories() {
+            return DEFAULT_EXPENSE_CATEGORIES;
+          }
+          export function getEffectiveIncomeCategories() {
+            return DEFAULT_INCOME_CATEGORIES;
+          }
+          export function getEveningSaleMode() {
+            try { return localStorage.getItem(SETTLE_MODE_KEY) || "wholesale"; } catch { return "wholesale"; }
+          }
+          export function setEveningSaleMode(mode) {
+            try { localStorage.setItem(SETTLE_MODE_KEY, mode); } catch {}
+          }
+          EOF
+
+          cat > src/lib/mmEveningSettlement.js <<'EOF'
+          const DEDUCTION_RATES = {
             wholesale: 0.2,
             retail: 0.25,
             mix: 0.15,
           };
 
-          export const getPeriodRange = (mode = "month", anchorDate = new Date()) => {
-            const d = anchorDate instanceof Date ? anchorDate : new Date(anchorDate);
-            const y = d.getFullYear();
-            const m = d.getMonth();
-
-            if (mode === "year") {
-              return { periodStart: `${y}-01-01`, periodEnd: `${y}-12-31`, label: `${y}` };
-            }
-
-            const lastDay = new Date(y, m + 1, 0).getDate();
-            const mm = String(m + 1).padStart(2, "0");
-            const dd = String(lastDay).padStart(2, "0");
-            return { periodStart: `${y}-${mm}-01`, periodEnd: `${y}-${mm}-${dd}`, label: `${y}-${mm}` };
-          };
-
-          export const getAccountCarryOver = (account, transactions = [], periodStart) => {
-            const openingBalance = Number(account?.starting_balance) || 0;
-            if (!periodStart) return openingBalance;
-
-            let carryOver = openingBalance;
-            const accId = account.id;
-
-            for (const tx of transactions) {
-              const txDate = normalizeDate(tx?.date);
-              if (!txDate || txDate >= periodStart) continue;
-
-              const amount = Number(tx.amount) || 0;
-              const type = String(tx.type || "").toLowerCase();
-              const fromId = getTxFromId(tx);
-              const toId = getTxToId(tx);
-
-              if (type === "income" && toId === accId) carryOver += amount;
-              else if (type === "expense" && fromId === accId) carryOver -= amount;
-              else if (isTransferTx(tx)) {
-                if (fromId === accId) carryOver -= amount;
-                if (toId === accId) carryOver += amount;
-              }
-            }
-            return carryOver;
-          };
-
-          export const getAccountPeriodBalance = (account, transactions = [], periodStart, periodEnd) => {
-            const openingBalance = getAccountCarryOver(account, transactions, periodStart);
-            let periodNet = 0;
-            const accId = account.id;
-
-            for (const tx of transactions) {
-              const txDate = normalizeDate(tx?.date);
-              if (!txDate) continue;
-              if (periodStart && txDate < periodStart) continue;
-              if (periodEnd && txDate > periodEnd) continue;
-
-              const amount = Number(tx.amount) || 0;
-              const type = String(tx.type || "").toLowerCase();
-              const fromId = getTxFromId(tx);
-              const toId = getTxToId(tx);
-
-              if (type === "income" && toId === accId) periodNet += amount;
-              else if (type === "expense" && fromId === accId) periodNet -= amount;
-              else if (isTransferTx(tx)) {
-                if (fromId === accId) periodNet -= amount;
-                if (toId === accId) periodNet += amount;
-              }
-            }
-
-            return { openingBalance, periodNet, closingBalance: openingBalance + periodNet };
-          };
-
-          export const buildAutoCarryOverSummary = (accounts = [], transactions = [], mode = "month", anchorDate = new Date()) => {
-            const { periodStart, periodEnd, label } = getPeriodRange(mode, anchorDate);
-            const rows = accounts.map((acc) => {
-              const stats = getAccountPeriodBalance(acc, transactions, periodStart, periodEnd);
-              return {
-                accountId: acc.id,
-                name: acc.name,
-                mode,
-                periodLabel: label,
-                periodStart,
-                periodEnd,
-                openingBalance: stats.openingBalance,
-                periodNet: stats.periodNet,
-                closingBalance: stats.closingBalance,
-                nextPeriodOpeningBalance: stats.closingBalance,
-              };
-            });
-
-            return {
-              mode,
-              periodLabel: label,
-              periodStart,
-              periodEnd,
-              rows,
-              totalOpening: rows.reduce((s, r) => s + r.openingBalance, 0),
-              totalClosing: rows.reduce((s, r) => s + r.closingBalance, 0),
-            };
-          };
-
-          export const getMonthlyWeeklyBreakdown = (monthKey, transactions = []) => {
-            const [yearStr, monthStr] = String(monthKey || "").split("-");
-            const y = Number(yearStr);
-            const m = Number(monthStr);
-            if (!y || !m) return [];
-
-            const lastDay = new Date(y, m, 0).getDate();
-            const weeks = [];
-            let weekNum = 1;
-
-            for (let startDay = 1; startDay <= lastDay; startDay += 7) {
-              const endDay = Math.min(startDay + 6, lastDay);
-              const startDate = `${y}-${String(m).padStart(2, "0")}-${String(startDay).padStart(2, "0")}`;
-              const endDate = `${y}-${String(m).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
-
-              const weekTx = transactions.filter((tx) => {
-                const d = normalizeDate(tx?.date);
-                return d >= startDate && d <= endDate;
-              });
-
-              const income = weekTx
-                .filter((tx) => String(tx.type || "").toLowerCase() === "income")
-                .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
-
-              const expenseExcludingTransfers = weekTx
-                .filter((tx) => String(tx.type || "").toLowerCase() === "expense" && !isTransferTx(tx))
-                .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
-
-              weeks.push({
-                week: weekNum,
-                label: `Week ${weekNum} (${startDate} to ${endDate})`,
-                startDate,
-                endDate,
-                income,
-                expense: expenseExcludingTransfers,
-                net: income - expenseExcludingTransfers,
-                transactions: weekTx,
-              });
-              weekNum += 1;
-            }
-            return weeks;
-          };
-
-          export const getAccountStatsBreakdown = (accounts = [], transactions = [], selectedAccountIds = []) => {
-            const targetAccounts =
-              Array.isArray(selectedAccountIds) && selectedAccountIds.length > 0
-                ? accounts.filter((a) => selectedAccountIds.includes(a.id) || selectedAccountIds.includes(a.name))
-                : accounts;
-
-            return targetAccounts.map((acc) => {
-              let income = 0;
-              let expense = 0;
-              let transferIn = 0;
-              let transferOut = 0;
-
-              for (const tx of transactions) {
-                const amt = Number(tx.amount) || 0;
-                const type = String(tx.type || "").toLowerCase();
-                const fromId = getTxFromId(tx);
-                const toId = getTxToId(tx);
-
-                if (type === "income" && (toId === acc.id || toId === acc.name)) income += amt;
-                else if (type === "expense" && !isTransferTx(tx) && (fromId === acc.id || fromId === acc.name)) expense += amt;
-                else if (isTransferTx(tx)) {
-                  if (fromId === acc.id || fromId === acc.name) transferOut += amt;
-                  if (toId === acc.id || toId === acc.name) transferIn += amt;
-                }
-              }
-
-              const opening = Number(acc.starting_balance) || 0;
-              const balance = opening + income - expense + transferIn - transferOut;
-
-              return { accountId: acc.id, name: acc.name, income, expense, transferIn, transferOut, balance };
-            });
-          };
-
-          export const computePartnerDistribution = (profitAmount = 0, partners = []) => {
-            const profit = Math.max(0, Number(profitAmount) || 0);
-            return partners.map((p) => {
-              const pct = Number(p.share_percent) || 0;
-              const assetBase = Number(p.asset_balance) || 0;
-              const cashTaken = Number(p.cash_taken) || 0;
-              const profitShare = (profit * pct) / 100;
-              const remainingAsset = assetBase - cashTaken;
-              return {
-                id: p.id,
-                name: p.name,
-                accountId: p.account_id || p.id,
-                sharePercent: pct,
-                profitShare,
-                assetBase,
-                cashTaken,
-                remainingAsset,
-              };
-            });
-          };
-
-          export const buildEveningCashSettlement = ({
-            date,
-            morningCash = 0,
-            dayDokandari = 0,
-            eveningExpense = 0,
+          export function computeEveningSettlement({
+            dateISO,
             cashInHand = 0,
+            morningCash = 0,
+            eveningExpense = 0,
+            dayDokandari = 0,
             saleMode = "wholesale",
-            partners = [],
-            partnerCashDraws = {},
-            accounts = [],
-          }) => {
-            const day = normalizeDate(date);
-            const openCash = Math.max(0, Number(morningCash) || 0);
-            const dokandari = Math.max(0, Number(dayDokandari) || 0);
-            const expense = Math.max(0, Number(eveningExpense) || 0);
+          }) {
+            const day = String(dateISO || new Date().toISOString()).slice(0, 10);
             const cash = Math.max(0, Number(cashInHand) || 0);
+            const openCash = Math.max(0, Number(morningCash) || 0);
+            const exp = Math.max(0, Number(eveningExpense) || 0);
+            const dok = Math.max(0, Number(dayDokandari) || 0);
 
-            const rate = SALE_DEDUCTION_RATES[saleMode] ?? SALE_DEDUCTION_RATES.wholesale;
-            const grossActivity = Math.max(0, cash + expense - openCash);
-            const todaySaleReal = Math.max(0, grossActivity * (1 - rate));
-            const profitAmount = Math.max(0, todaySaleReal + dokandari - expense - openCash);
+            const rate = DEDUCTION_RATES[saleMode] ?? DEDUCTION_RATES.wholesale;
+            const grossActivity = Math.max(0, cash + exp - openCash);
+            const todaySaleReal = Math.round(grossActivity * (1 - rate));
+            const profitAmount = Math.max(0, Math.round(todaySaleReal + dok - exp - openCash));
 
-            const byName = (needle) =>
-              accounts.find((a) => String(a.name || "").toLowerCase().includes(needle.toLowerCase()));
-
-            const alburaq = byName("alburaq") || { id: "ALBURAQ", name: "ALBURAQ" };
-            const dokandariAcc = byName("dokandari") || { id: "DOKANDARI", name: "Dokandari" };
-            const jawad = byName("jawad ahmad") || byName("jawad") || { id: "JAWAD_AHMAD", name: "JAWAD AHMAD" };
-
-            const updatedPartners = partners.map((p) => {
-              const draw = Math.max(0, Number(partnerCashDraws[p.id] ?? p.cash_taken ?? 0) || 0);
-              const assetBase = Number(p.asset_balance) || 0;
-              return {
-                ...p,
-                cash_taken: draw,
-                remaining_asset: assetBase - draw,
-              };
-            });
-
-            const distribution = computePartnerDistribution(profitAmount, updatedPartners);
-
-            const entries = [];
+            const transactions = [];
             if (todaySaleReal > 0) {
-              entries.push({
-                settlement_key: `settle_sale_${day}`,
-                date: day,
+              transactions.push({
                 type: "transfer",
-                category: "Dokandari",
-                from_account_id: alburaq.id,
-                to_account_id: dokandariAcc.id,
                 amount: todaySaleReal,
-                note: `Auto ${saleMode} sale real (${Math.round(rate * 100)}% deducted; cash ${cash}, exp ${expense})`,
+                from_account_name: "ALBURAQ",
+                to_account_name: "Dokandari",
+                category: "Dokandari",
+                subcategory: saleMode,
+                note: `Auto Today Sale Real (${day})`,
+                detail: `Cash ${cash}, Exp ${exp}, -${Math.round(rate * 100)}%`,
+                date: new Date(`${day}T21:00:00`).toISOString(),
+                settlement_key: `mm_sale_${day}`,
               });
             }
-
             if (profitAmount > 0) {
-              entries.push({
-                settlement_key: `settle_profit_${day}`,
-                date: day,
+              transactions.push({
                 type: "income",
-                category: "Profit",
-                from_account_id: alburaq.id,
-                to_account_id: jawad.id,
                 amount: profitAmount,
-                note: `Auto profit from ${saleMode} (${day})`,
+                from_account_name: "ALBURAQ",
+                to_account_name: "JAWAD AHMAD",
+                category: "Income",
+                subcategory: "Profit",
+                note: `Income from profit (${day})`,
+                detail: `Auto settled from ${saleMode}`,
+                date: new Date(`${day}T21:05:00`).toISOString(),
+                settlement_key: `mm_profit_${day}`,
               });
-            }
-
-            for (const p of updatedPartners) {
-              const draw = Number(partnerCashDraws[p.id] || 0);
-              if (draw > 0) {
-                entries.push({
-                  settlement_key: `settle_partner_draw_${day}_${p.id}`,
-                  date: day,
-                  type: "expense",
-                  category: "Partner Draw",
-                  from_account_id: p.account_id || p.id,
-                  to_account_id: null,
-                  amount: draw,
-                  note: `Partner cash draw deducted from ${p.name} assets`,
-                });
-              }
             }
 
             return {
               date: day,
               saleMode,
-              deductionPercent: rate * 100,
-              morningCash: openCash,
-              dayDokandari: dokandari,
-              eveningExpense: expense,
-              cashInHand: cash,
+              deductionPercent: Math.round(rate * 100),
               todaySaleReal,
               profitAmount,
-              distribution,
-              updatedPartners,
-              entries,
+              transactions,
             };
-          };
+          }
           EOF
 
-          cat << 'EOF' > src/components/mm/MMShopSetupView.jsx
-          import React, { useState, useEffect } from "react";
+          cat > src/components/mm/MMDateRangeBar.jsx <<'EOF'
+          import React from "react";
+          import { ChevronLeft, ChevronRight, Star, Search, SlidersHorizontal } from "lucide-react";
 
-          const INITIAL_TASKS = [
-            { id: 1, phase: "Phase 1: Dhancha & Hifazat", title: "Dukan ka shutter aage nikalna", done: false },
-            { id: 2, phase: "Phase 1: Dhancha & Hifazat", title: "Pillar glass shelves ke kinaron par side guard lagana", done: false },
-            { id: 3, phase: "Phase 1: Dhancha & Hifazat", title: "Tooti hui sheeshe ki almariyon ki marammat", done: false },
-            { id: 4, phase: "Phase 1: Dhancha & Hifazat", title: "Shop front par naya board lagana (customer shift)", done: false },
-            { id: 5, phase: "Phase 2: Saman & Thakan Kam Karna", title: "9-foot unche khanon mein sirf extra stock rakhna, rozana saman 3-6ft mein lana", done: false },
-            { id: 6, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Konon wali rolling almariyon ki jagah zyada saman wali shelves set karna", done: false },
-            { id: 7, phase: "Phase 2: Saman & Thakan Kam Karna", title: "Har khane par category label lagana taake saman foran mile", done: false },
-            { id: 8, phase: "Phase 3: Counter & Nazar", title: "Lohe ke frame aur glass top wala naya counter banwana", done: false },
-            { id: 9, phase: "Phase 3: Counter & Nazar", title: "Counter ke peeche uncha step platform rakhna (back customers par nazar)", done: false },
-            { id: 10, phase: "Phase 4: Hisab & Tech", title: "1-Oct-2026 se baqi hisab roz 30 min de kar mukammal karna", done: false },
-            { id: 11, phase: "Phase 4: Hisab & Tech", title: "Naye dukan mein CCTV camera setup", done: false },
-            { id: 12, phase: "Phase 4: Hisab & Tech", title: "POS billing machine aur shop app ke baqi kaam", done: false },
-            { id: 13, phase: "Phase 4: Hisab & Tech", title: "Internet business (jawad.net) setup plan", done: false }
-          ];
+          const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-          export default function MMShopSetupView({ onClose }) {
-            const [tasks, setTasks] = useState(() => {
-              try {
-                const s = localStorage.getItem("jlc_setup_tasks_v1");
-                return s ? JSON.parse(s) : INITIAL_TASKS;
-              } catch {
-                return INITIAL_TASKS;
-              }
-            });
-            const [newTitle, setNewTitle] = useState("");
-            const [newPhase, setNewPhase] = useState("Phase 1: Dhancha & Hifazat");
-
-            useEffect(() => {
-              try { localStorage.setItem("jlc_setup_tasks_v1", JSON.stringify(tasks)); } catch {}
-            }, [tasks]);
-
-            const toggleTask = (id) => {
-              setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+          export default function MMDateRangeBar({
+            rangeType,
+            setRangeType,
+            anchorDate,
+            setAnchorDate,
+            lockType,
+            onToggleSearch,
+            onOpenFilter,
+            hasActiveFilter
+          }) {
+            const d = new Date(anchorDate || Date.now());
+            const step = (dir) => {
+              if (rangeType === "annually") setAnchorDate(new Date(d.getFullYear() + dir, d.getMonth(), 1));
+              else if (rangeType === "weekly") setAnchorDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() + dir * 7));
+              else setAnchorDate(new Date(d.getFullYear(), d.getMonth() + dir, 1));
             };
-
-            const addTask = (e) => {
-              e.preventDefault();
-              if (!newTitle.trim()) return;
-              setTasks((prev) => [...prev, { id: Date.now(), phase: newPhase, title: newTitle.trim(), done: false }]);
-              setNewTitle("");
-            };
-
-            const phases = Array.from(new Set(tasks.map((t) => t.phase)));
-            const doneCount = tasks.filter((t) => t.done).length;
+            const label = rangeType === "annually" ? `${d.getFullYear()}` : `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 
             return (
-              <div className="fixed inset-0 z-50 bg-background overflow-y-auto p-3 space-y-3 pb-24">
-                <div className="flex items-center justify-between bg-card border border-border rounded-xl p-3 sticky top-0 z-10">
-                  <strong className="text-sm">Naye Dukan Setup ({doneCount}/{tasks.length})</strong>
-                  {onClose && (
-                    <button type="button" onClick={onClose} className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
-                      Band Karo
-                    </button>
+              <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card">
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => step(-1)} className="p-1.5 rounded-lg bg-transparent"><ChevronLeft size={18} /></button>
+                  <span className="px-1.5 text-sm font-bold">{label}</span>
+                  <button type="button" onClick={() => step(1)} className="p-1.5 rounded-lg bg-transparent"><ChevronRight size={18} /></button>
+                  {!lockType && setRangeType && (
+                    <select value={rangeType} onChange={(e) => setRangeType(e.target.value)} className="ml-1 text-xs border border-border rounded-lg px-2 py-1 bg-background">
+                      <option value="monthly">Monthly</option>
+                      <option value="annually">Yearly</option>
+                      <option value="weekly">Weekly</option>
+                    </select>
                   )}
                 </div>
-                <form onSubmit={addTask} className="bg-card border border-border rounded-xl p-3 space-y-2">
-                  <input
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="Naya kaam likhein..."
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-background text-sm"
-                  />
-                  <div className="flex gap-2">
-                    <select
-                      value={newPhase}
-                      onChange={(e) => setNewPhase(e.target.value)}
-                      className="flex-1 px-2 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+
+                <div className="flex items-center gap-2.5">
+                  <button type="button" onClick={() => setAnchorDate(new Date())} className="p-1.5" title="Today"><Star size={18} /></button>
+                  <button type="button" onClick={() => onToggleSearch && onToggleSearch()} className="p-1.5" title="Search"><Search size={18} /></button>
+                  <button type="button" onClick={() => onOpenFilter && onOpenFilter()} className={`p-1.5 rounded-lg ${hasActiveFilter ? "bg-red-600 text-white" : ""}`} title="Filter"><SlidersHorizontal size={18} /></button>
+                </div>
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMTopTabs.jsx <<'EOF'
+          import React from "react";
+
+          const TABS = [
+            { id: "daily", label: "Daily" },
+            { id: "calendar", label: "Calendar" },
+            { id: "monthly", label: "Monthly" },
+            { id: "total", label: "Total" },
+            { id: "note", label: "Note" }
+          ];
+
+          export default function MMTopTabs({ value, onChange }) {
+            return (
+              <div className="grid grid-cols-5 bg-card border-b border-border">
+                {TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onChange(t.id)}
+                    className={`py-2.5 text-xs font-bold border-b-2 transition-colors ${value === t.id ? "border-red-500 text-slate-900" : "border-transparent text-muted-foreground"}`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMBottomNav.jsx <<'EOF'
+          import React from "react";
+          import { ListOrdered, PieChart, Wallet, MoreHorizontal } from "lucide-react";
+
+          const ITEMS = [
+            { id: "trans", label: "Trans.", icon: ListOrdered },
+            { id: "stats", label: "Stats", icon: PieChart },
+            { id: "accounts", label: "Accounts", icon: Wallet },
+            { id: "more", label: "More", icon: MoreHorizontal }
+          ];
+
+          export default function MMBottomNav({ value, onChange }) {
+            return (
+              <div className="fixed bottom-0 left-0 right-0 z-30 bg-card border-t border-border grid grid-cols-4 py-1.5">
+                {ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = value === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onChange(item.id)}
+                      className={`flex flex-col items-center justify-center py-1 text-xs font-bold ${active ? "text-red-600" : "text-muted-foreground"}`}
                     >
-                      <option value="Phase 1: Dhancha & Hifazat">Phase 1: Dhancha & Hifazat</option>
-                      <option value="Phase 2: Saman & Thakan Kam Karna">Phase 2: Saman & Thakan Kam Karna</option>
-                      <option value="Phase 3: Counter & Nazar">Phase 3: Counter & Nazar</option>
-                      <option value="Phase 4: Hisab & Tech">Phase 4: Hisab & Tech</option>
-                    </select>
-                    <button type="submit" className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
-                      Add
+                      <Icon size={18} />
+                      <span className="mt-0.5">{item.label}</span>
                     </button>
+                  );
+                })}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMDailyLedger.jsx <<'EOF'
+          import React, { useMemo } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+          export default function MMDailyLedger({
+            transactions = [],
+            onEdit,
+            search = "",
+            filter = null,
+            carryOver = 0,
+            carryOverOn = true,
+            year,
+            month
+          }) {
+            const grouped = useMemo(() => {
+              const q = search.trim().toLowerCase();
+              const list = transactions.filter((t) => {
+                if (filter?.type && t.type !== filter.type) return false;
+                if (filter?.categories?.length && !filter.categories.includes(t.category)) return false;
+                if (filter?.accounts?.length) {
+                  const ok = filter.accounts.includes(t.from_account_name) || filter.accounts.includes(t.to_account_name);
+                  if (!ok) return false;
+                }
+                if (!q) return true;
+                return [t.note, t.detail, t.category, t.subcategory, t.from_account_name, t.to_account_name]
+                  .filter(Boolean)
+                  .some((s) => String(s).toLowerCase().includes(q));
+              });
+
+              const map = {};
+              list.forEach((tx) => {
+                const d = new Date(tx.date || Date.now());
+                const key = isNaN(d.getTime())
+                  ? "Unknown"
+                  : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                if (!map[key]) {
+                  map[key] = {
+                    key,
+                    dayNum: isNaN(d.getTime()) ? "--" : String(d.getDate()).padStart(2, "0"),
+                    weekDay: isNaN(d.getTime()) ? "" : WEEKDAYS[d.getDay()],
+                    monthYear: isNaN(d.getTime()) ? "" : `${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`,
+                    income: 0,
+                    expense: 0,
+                    items: []
+                  };
+                }
+                const amt = Number(tx.amount) || 0;
+                if (tx.type === "income") map[key].income += amt;
+                if (tx.type === "expense") map[key].expense += amt;
+                map[key].items.push(tx);
+              });
+
+              return Object.values(map).sort((a, b) => (a.key < b.key ? 1 : -1));
+            }, [transactions, search, filter]);
+
+            const showCarryLine = carryOverOn && Number(carryOver) !== 0;
+            const mmLabel = `${String((month ?? new Date().getMonth()) + 1).padStart(2, "0")}.${year ?? new Date().getFullYear()}`;
+
+            return (
+              <div className="px-2.5 space-y-3 pb-24">
+                {showCarryLine && (
+                  <div className="bg-card border border-border rounded-xl overflow-hidden">
+                    <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-extrabold text-slate-900">01</span>
+                        <span className="text-muted-foreground font-medium">{mmLabel}</span>
+                      </div>
+                      <div className="flex items-center gap-3 font-bold">
+                        <span style={{ color: BLUE }}>{formatRs(carryOver > 0 ? carryOver : 0)}</span>
+                        <span style={{ color: CORAL }}>{formatRs(carryOver < 0 ? Math.abs(carryOver) : 0)}</span>
+                      </div>
+                    </div>
+                    <div className="px-3 py-2.5 flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground font-semibold">Carry-over</span>
+                      <span className="font-extrabold" style={{ color: carryOver >= 0 ? BLUE : CORAL }}>{formatRs(carryOver)}</span>
+                    </div>
                   </div>
-                </form>
-                {phases.map((ph) => (
-                  <div key={ph} className="bg-card border border-border rounded-xl overflow-hidden">
-                    <div className="px-3 py-2 bg-slate-50 border-b border-border text-xs font-extrabold">{ph}</div>
-                    <div className="divide-y divide-border">
-                      {tasks.filter((t) => t.phase === ph).map((item) => (
-                        <label key={item.id} className="flex items-start gap-2.5 px-3 py-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={item.done}
-                            onChange={() => toggleTask(item.id)}
-                            className="mt-1"
-                          />
-                          <span className={`text-xs ${item.done ? "line-through text-muted-foreground" : "font-semibold"}`}>{item.title}</span>
-                        </label>
-                      ))}
+                )}
+
+                {!grouped.length ? (
+                  <div className="p-6 text-center text-sm text-muted-foreground bg-card border border-border rounded-xl">
+                    No transactions in this period. Tap + to add.
+                  </div>
+                ) : (
+                  grouped.map((g) => (
+                    <div key={g.key} className="bg-card border border-border rounded-xl overflow-hidden">
+                      <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-border text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="text-base font-extrabold text-slate-900">{g.dayNum}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">{g.weekDay}</span>
+                          <span className="text-muted-foreground font-medium">{g.monthYear}</span>
+                        </div>
+                        <div className="flex items-center gap-3 font-bold">
+                          <span style={{ color: BLUE }}>{formatRs(g.income)}</span>
+                          <span style={{ color: CORAL }}>{formatRs(g.expense)}</span>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-border">
+                        {g.items.map((tx, idx) => (
+                          <button
+                            key={tx.id || idx}
+                            type="button"
+                            onClick={() => onEdit && onEdit(tx)}
+                            className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-slate-900 truncate">
+                                {tx.category || "Uncategorized"} {tx.subcategory ? `· ${tx.subcategory}` : ""}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground truncate">
+                                {[tx.from_account_name, tx.to_account_name].filter(Boolean).join(" → ")}
+                                {tx.note ? ` · ${tx.note}` : ""}
+                              </div>
+                            </div>
+                            <div
+                              className="text-xs font-extrabold shrink-0"
+                              style={{ color: tx.type === "income" ? BLUE : tx.type === "expense" ? CORAL : "#334155" }}
+                            >
+                              {tx.type === "expense" ? "-" : ""}{formatRs(tx.amount)}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMMonthlyView.jsx <<'EOF'
+          import React, { useState, useMemo } from "react";
+          import { ChevronDown, ChevronRight } from "lucide-react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+          function buildWeeksForMonth(year, monthIndex, transactions) {
+            const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+            const weeks = [];
+            let weekNo = 1;
+            for (let startDay = 1; startDay <= lastDay; startDay += 7) {
+              const endDay = Math.min(startDay + 6, lastDay);
+              const startDate = new Date(year, monthIndex, startDay, 0, 0, 0, 0);
+              const endDate = new Date(year, monthIndex, endDay, 23, 59, 59, 999);
+              let income = 0;
+              let expense = 0;
+              let count = 0;
+
+              for (const tx of transactions) {
+                const d = new Date(tx.date || Date.now());
+                if (isNaN(d.getTime())) continue;
+                if (d >= startDate && d <= endDate) {
+                  count += 1;
+                  const amt = Number(tx.amount) || 0;
+                  if (tx.type === "income") income += amt;
+                  if (tx.type === "expense") expense += amt;
+                }
+              }
+
+              weeks.push({
+                key: `${year}-${monthIndex}-w${weekNo}`,
+                label: `Week ${weekNo} (${startDay}–${endDay} ${MONTH_NAMES[monthIndex]})`,
+                income,
+                expense,
+                net: income - expense,
+                count,
+              });
+              weekNo += 1;
+            }
+            return weeks;
+          }
+
+          export default function MMMonthlyView({ transactions = [], year, onSelectMonth }) {
+            const y = Number(year) || new Date().getFullYear();
+            const [openMonth, setOpenMonth] = useState(() => new Date().getMonth());
+
+            const rows = useMemo(() => {
+              return MONTH_NAMES.map((name, idx) => {
+                let income = 0;
+                let expense = 0;
+                const monthTx = [];
+                for (const tx of transactions) {
+                  const d = new Date(tx.date || Date.now());
+                  if (!isNaN(d.getTime()) && d.getFullYear() === y && d.getMonth() === idx) {
+                    monthTx.push(tx);
+                    const amt = Number(tx.amount) || 0;
+                    if (tx.type === "income") income += amt;
+                    if (tx.type === "expense") expense += amt;
+                  }
+                }
+                return {
+                  monthIndex: idx,
+                  name,
+                  income,
+                  expense,
+                  total: income - expense,
+                  weeks: buildWeeksForMonth(y, idx, monthTx),
+                };
+              });
+            }, [transactions, y]);
+
+            const handleMonthTap = (idx) => {
+              setOpenMonth((prev) => (prev === idx ? null : idx));
+              if (onSelectMonth) onSelectMonth(idx);
+            };
+
+            return (
+              <div className="p-2.5 space-y-2 pb-24">
+                {rows.map((r) => {
+                  const isOpen = openMonth === r.monthIndex;
+                  return (
+                    <div key={r.name} className="bg-card border border-border rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => handleMonthTap(r.monthIndex)}
+                        className="w-full px-3 py-2.5 flex items-center justify-between text-left"
+                      >
+                        <div className="flex items-center gap-2">
+                          {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                          <span className="text-sm font-extrabold">{r.name} {y}</span>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs font-bold">
+                          <span style={{ color: BLUE }}>{formatRs(r.income)}</span>
+                          <span style={{ color: CORAL }}>{formatRs(r.expense)}</span>
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="border-t border-border bg-slate-50 divide-y divide-border">
+                          {r.weeks.map((w) => (
+                            <div key={w.key} className="px-3 py-2 flex items-center justify-between text-xs">
+                              <div>
+                                <div className="font-bold text-slate-800">{w.label}</div>
+                                <div className="text-[11px] text-muted-foreground">{w.count} entries</div>
+                              </div>
+                              <div className="text-right font-bold">
+                                <div style={{ color: BLUE }}>In: {formatRs(w.income)}</div>
+                                <div style={{ color: CORAL }}>Exp: {formatRs(w.expense)}</div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMStatsView.jsx <<'EOF'
+          import React, { useMemo, useState } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { CORAL, BLUE } from "@/lib/mmTheme";
+
+          export default function MMStatsView({ accounts = [], transactions = [] }) {
+            const accountNames = useMemo(() => {
+              const set = new Set(["ALBURAQ", "Dokandari", "JAWAD AHMAD"]);
+              accounts.forEach((a) => { if (a?.name) set.add(a.name); });
+              transactions.forEach((t) => {
+                if (t?.from_account_name) set.add(t.from_account_name);
+                if (t?.to_account_name) set.add(t.to_account_name);
+              });
+              return Array.from(set);
+            }, [accounts, transactions]);
+
+            const [selected, setSelected] = useState(() => accountNames);
+
+            const toggleAccount = (name) => {
+              setSelected((prev) =>
+                prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+              );
+            };
+
+            const breakdown = useMemo(() => {
+              const targets = selected.length ? selected : accountNames;
+              return targets.map((name) => {
+                const accObj = accounts.find((a) => a.name === name);
+                const opening = Number(accObj?.starting_balance) || 0;
+                let income = 0;
+                let expense = 0;
+                let transferIn = 0;
+                let transferOut = 0;
+
+                for (const tx of transactions) {
+                  const amt = Number(tx.amount) || 0;
+                  if (tx.type === "income" && tx.to_account_name === name) income += amt;
+                  else if (tx.type === "expense" && tx.from_account_name === name) expense += amt;
+                  else if (tx.type === "transfer") {
+                    if (tx.to_account_name === name) transferIn += amt;
+                    if (tx.from_account_name === name) transferOut += amt;
+                  }
+                }
+
+                const balance = opening + income - expense + transferIn - transferOut;
+                return { name, opening, income, expense, transferIn, transferOut, balance };
+              });
+            }, [selected, accountNames, accounts, transactions]);
+
+            return (
+              <div className="p-2.5 space-y-3 pb-24">
+                <div className="bg-card border border-border rounded-xl p-3 space-y-2">
+                  <div className="text-xs font-extrabold">Accounts Filter (Transfer Expense Hidden)</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {accountNames.map((name) => {
+                      const active = selected.includes(name);
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => toggleAccount(name)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
+                            active ? "bg-slate-900 text-white border-slate-900" : "bg-background text-slate-700 border-border"
+                          }`}
+                        >
+                          {name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {breakdown.map((row) => (
+                  <div key={row.name} className="bg-card border border-border rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <strong className="text-sm">{row.name}</strong>
+                      <span className="text-sm font-extrabold">{formatRs(row.balance)}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="bg-slate-50 rounded-lg p-2">
+                        <div className="text-muted-foreground">Income</div>
+                        <div className="font-bold" style={{ color: BLUE }}>{formatRs(row.income)}</div>
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-2">
+                        <div className="text-muted-foreground">Expense</div>
+                        <div className="font-bold" style={{ color: CORAL }}>{formatRs(row.expense)}</div>
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-2">
+                        <div className="text-muted-foreground">Transfer In</div>
+                        <div className="font-bold text-slate-800">{formatRs(row.transferIn)}</div>
+                      </div>
+                      <div className="bg-slate-50 rounded-lg p-2">
+                        <div className="text-muted-foreground">Transfer Out</div>
+                        <div className="font-bold text-slate-800">{formatRs(row.transferOut)}</div>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -533,105 +740,87 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > src/components/mm/MMEveningSettlementCard.jsx
-          import React, { useState, useEffect } from "react";
-          import { buildEveningCashSettlement } from "@/lib/hisabDefaults";
+          cat > src/components/mm/MMAccountsView.jsx <<'EOF'
+          import React, { useState, useMemo } from "react";
+          import { formatRs } from "@/lib/mmCategories";
+          import { computeEveningSettlement, getEveningSaleMode, setEveningSaleMode } from "@/lib/mmSettings";
 
-          const DEFAULT_PARTNERS = [
-            { id: "p_jawad", name: "JAWAD AHMAD", account_id: "JAWAD_AHMAD", share_percent: 50, asset_balance: 0, cash_taken: 0 },
-            { id: "p_partner2", name: "Partner 2", account_id: "PARTNER_2", share_percent: 50, asset_balance: 0, cash_taken: 0 },
-          ];
-
-          export default function MMEveningSettlementCard({
-            accounts = [],
-            defaultMorningCash = 50,
-            defaultDokandari = 0,
-            onApplySettlement,
-          }) {
+          export default function MMAccountsView({ accounts = [], transactions = [], onCreateTx }) {
             const today = new Date().toISOString().slice(0, 10);
-            const [date, setDate] = useState(today);
-            const [morningCash, setMorningCash] = useState(String(defaultMorningCash));
-            const [dayDokandari, setDayDokandari] = useState(String(defaultDokandari));
-            const [eveningExpense, setEveningExpense] = useState("");
+            const [dateISO, setDateISO] = useState(today);
             const [cashInHand, setCashInHand] = useState("");
-            const [saleMode, setSaleMode] = useState("wholesale");
+            const [morningCash, setMorningCash] = useState("0");
+            const [eveningExpense, setEveningExpense] = useState("0");
+            const [dayDokandari, setDayDokandari] = useState("0");
+            const [saleMode, setSaleMode] = useState(() => getEveningSaleMode());
+            const [status, setStatus] = useState("");
 
-            const [partners, setPartners] = useState(() => {
-              try {
-                const s = localStorage.getItem("jlc_partners_v1");
-                return s ? JSON.parse(s) : DEFAULT_PARTNERS;
-              } catch {
-                return DEFAULT_PARTNERS;
-              }
-            });
-            const [newPartnerName, setNewPartnerName] = useState("");
-            const [newShare, setNewShare] = useState("");
-            const [newAsset, setNewAsset] = useState("");
-            const [partnerDraws, setPartnerDraws] = useState({});
-            const [summary, setSummary] = useState(null);
+            const balances = useMemo(() => {
+              const names = new Set(["ALBURAQ", "Dokandari", "JAWAD AHMAD"]);
+              accounts.forEach((a) => { if (a?.name) names.add(a.name); });
+              return Array.from(names).map((name) => {
+                const acc = accounts.find((a) => a.name === name);
+                let bal = Number(acc?.starting_balance) || 0;
+                for (const tx of transactions) {
+                  const amt = Number(tx.amount) || 0;
+                  if (tx.type === "income" && tx.to_account_name === name) bal += amt;
+                  else if (tx.type === "expense" && tx.from_account_name === name) bal -= amt;
+                  else if (tx.type === "transfer") {
+                    if (tx.to_account_name === name) bal += amt;
+                    if (tx.from_account_name === name) bal -= amt;
+                  }
+                }
+                return { name, bal };
+              });
+            }, [accounts, transactions]);
 
-            useEffect(() => {
-              try { localStorage.setItem("jlc_partners_v1", JSON.stringify(partners)); } catch {}
-            }, [partners]);
+            const preview = useMemo(
+              () =>
+                computeEveningSettlement({
+                  dateISO,
+                  cashInHand,
+                  morningCash,
+                  eveningExpense,
+                  dayDokandari,
+                  saleMode,
+                }),
+              [dateISO, cashInHand, morningCash, eveningExpense, dayDokandari, saleMode]
+            );
 
-            const addPartner = (e) => {
-              e.preventDefault();
-              if (!newPartnerName.trim()) return;
-              const id = `p_${Date.now()}`;
-              setPartners((prev) => [
-                ...prev,
-                {
-                  id,
-                  name: newPartnerName.trim(),
-                  account_id: id.toUpperCase(),
-                  share_percent: Number(newShare) || 0,
-                  asset_balance: Number(newAsset) || 0,
-                  cash_taken: 0,
-                },
-              ]);
-              setNewPartnerName("");
-              setNewShare("");
-              setNewAsset("");
+            const handleModeChange = (mode) => {
+              setSaleMode(mode);
+              setEveningSaleMode(mode);
             };
 
-            const handleRun = (e) => {
+            const handleSettle = async (e) => {
               e.preventDefault();
-              const plan = buildEveningCashSettlement({
-                date,
-                morningCash: Number(morningCash) || 0,
-                dayDokandari: Number(dayDokandari) || 0,
-                eveningExpense: Number(eveningExpense) || 0,
-                cashInHand: Number(cashInHand) || 0,
-                saleMode,
-                partners,
-                partnerCashDraws: partnerDraws,
-                accounts,
-              });
-              setPartners(plan.updatedPartners);
-              setSummary(plan);
-              if (onApplySettlement) onApplySettlement(plan);
+              if (!onCreateTx) return;
+              for (const tx of preview.transactions) {
+                await onCreateTx(tx);
+              }
+              setStatus(
+                `Settled: Sale Real ${formatRs(preview.todaySaleReal)} (ALBURAQ → Dokandari), Profit ${formatRs(preview.profitAmount)} (Income → JAWAD AHMAD)`
+              );
             };
 
             return (
-              <div className="bg-card border border-border rounded-xl p-3 space-y-3">
-                <div className="flex items-center justify-between">
-                  <strong className="text-xs font-extrabold">Evening Cash & Partners Auto-Settlement</strong>
-                  <span className="text-[11px] text-muted-foreground">
-                    {saleMode === "wholesale" ? "-20%" : saleMode === "retail" ? "-25%" : "-15%"}
-                  </span>
-                </div>
+              <div className="p-2.5 space-y-3 pb-24">
+                <form onSubmit={handleSettle} className="bg-card border border-border rounded-xl p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-xs font-extrabold">Evening Cash Auto-Settlement</strong>
+                    <span className="text-[11px] text-muted-foreground">-{preview.deductionPercent}%</span>
+                  </div>
 
-                <form onSubmit={handleRun} className="space-y-2">
                   <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-lg">
                     {[
-                      { id: "wholesale", label: "Wholesale (-20%)" },
-                      { id: "retail", label: "Retail (-25%)" },
-                      { id: "mix", label: "Mix (-15%)" },
+                      { id: "wholesale", label: "Wholesale -20%" },
+                      { id: "retail", label: "Retail -25%" },
+                      { id: "mix", label: "Mix -15%" },
                     ].map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => setSaleMode(m.id)}
+                        onClick={() => handleModeChange(m.id)}
                         className={`py-1.5 rounded text-[11px] font-bold ${
                           saleMode === m.id ? "bg-slate-900 text-white" : "text-slate-700"
                         }`}
@@ -642,129 +831,289 @@ jobs:
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs" />
-                    <input type="number" value={morningCash} onChange={(e) => setMorningCash(e.target.value)} placeholder="Morning Cash" className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs" />
-                    <input type="number" value={dayDokandari} onChange={(e) => setDayDokandari(e.target.value)} placeholder="Day Dokandari" className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs" />
-                    <input type="number" value={eveningExpense} onChange={(e) => setEveningExpense(e.target.value)} placeholder="Expense" className="px-2 py-1.5 rounded-lg border border-border bg-background text-xs font-bold" />
-                    <input type="number" value={cashInHand} onChange={(e) => setCashInHand(e.target.value)} placeholder="Cash in Hand" className="col-span-2 px-2 py-1.5 rounded-lg border border-border bg-background text-xs font-bold" />
+                    <input type="date" value={dateISO} onChange={(e) => setDateISO(e.target.value)} className="px-2.5 py-2 rounded-lg border border-border bg-background text-xs" />
+                    <input
+                      type="number"
+                      value={cashInHand}
+                      onChange={(e) => setCashInHand(e.target.value)}
+                      placeholder="Cash in Hand (Sham)"
+                      className="px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-extrabold"
+                      required
+                    />
+                    <input type="number" value={morningCash} onChange={(e) => setMorningCash(e.target.value)} placeholder="Morning Cash" className="px-2.5 py-2 rounded-lg border border-border bg-background text-xs" />
+                    <input type="number" value={eveningExpense} onChange={(e) => setEveningExpense(e.target.value)} placeholder="Expense" className="px-2.5 py-2 rounded-lg border border-border bg-background text-xs" />
+                    <input type="number" value={dayDokandari} onChange={(e) => setDayDokandari(e.target.value)} placeholder="Day Dokandari" className="col-span-2 px-2.5 py-2 rounded-lg border border-border bg-background text-xs" />
                   </div>
 
-                  <button type="submit" className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-bold">
-                    Auto Calculate & Settle
+                  <div className="bg-slate-50 rounded-lg p-2.5 text-xs space-y-1">
+                    <div><strong>Today Sale Real:</strong> {formatRs(preview.todaySaleReal)} → <code>ALBURAQ → Dokandari</code></div>
+                    <div><strong>Profit:</strong> {formatRs(preview.profitAmount)} → <code>Income · JAWAD AHMAD</code></div>
+                  </div>
+
+                  <button type="submit" className="w-full py-2.5 rounded-lg bg-slate-900 text-white text-xs font-extrabold">
+                    Auto Transfer & Record Profit
                   </button>
+
+                  {status && <div className="text-[11px] font-bold text-emerald-700">{status}</div>}
                 </form>
 
-                <div className="border-t border-border pt-2 space-y-2">
-                  <div className="text-[11px] font-extrabold">Partners (% Share & Assets)</div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    <input value={newPartnerName} onChange={(e) => setNewPartnerName(e.target.value)} placeholder="Name" className="px-2 py-1 rounded border border-border text-[11px]" />
-                    <input type="number" value={newShare} onChange={(e) => setNewShare(e.target.value)} placeholder="%" className="px-2 py-1 rounded border border-border text-[11px]" />
-                    <input type="number" value={newAsset} onChange={(e) => setNewAsset(e.target.value)} placeholder="Assets" className="px-2 py-1 rounded border border-border text-[11px]" />
-                    <button type="button" onClick={addPartner} className="rounded bg-slate-800 text-white text-[11px] font-bold">Add</button>
-                  </div>
+                <div className="bg-card border border-border rounded-xl divide-y divide-border">
+                  {balances.map((b) => (
+                    <div key={b.name} className="px-3 py-2.5 flex items-center justify-between text-xs">
+                      <span className="font-bold">{b.name}</span>
+                      <span className="font-extrabold">{formatRs(b.bal)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          }
+          EOF
 
-                  <div className="space-y-1.5">
-                    {partners.map((p) => (
-                      <div key={p.id} className="flex items-center justify-between gap-2 text-[11px] bg-slate-50 p-2 rounded-lg">
-                        <div>
-                          <strong>{p.name}</strong> ({p.share_percent}%) · Asset: {Number(p.remaining_asset ?? p.asset_balance ?? 0).toLocaleString()}
-                        </div>
-                        <input
-                          type="number"
-                          value={partnerDraws[p.id] ?? ""}
-                          onChange={(e) => setPartnerDraws((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                          placeholder="Cash taken"
-                          className="w-24 px-2 py-1 rounded border border-border bg-white text-[11px]"
-                        />
-                      </div>
-                    ))}
-                  </div>
+          cat > src/components/mm/MMMoneyManagerModal.jsx <<'EOF'
+          import React, { useState } from "react";
+          import MMTopTabs from "./MMTopTabs";
+          import MMBottomNav from "./MMBottomNav";
+          import MMDailyLedger from "./MMDailyLedger";
+          import MMMonthlyView from "./MMMonthlyView";
+          import MMStatsView from "./MMStatsView";
+          import MMAccountsView from "./MMAccountsView";
+
+          export default function MMMoneyManagerModal({ onClose, accounts = [], transactions = [], onCreateTx }) {
+            const [bottomTab, setBottomTab] = useState("trans");
+            const [topTab, setTopTab] = useState("monthly");
+            const [year, setYear] = useState(() => new Date().getFullYear());
+            const [month, setMonth] = useState(() => new Date().getMonth());
+
+            return (
+              <div className="fixed inset-0 z-50 bg-background overflow-y-auto pb-24">
+                <div className="flex items-center justify-between px-3 py-2.5 bg-card border-b border-border sticky top-0 z-20">
+                  <strong className="text-sm font-extrabold">Money Manager</strong>
+                  <button type="button" onClick={onClose} className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">
+                    Band
+                  </button>
                 </div>
 
-                {summary && (
-                  <div className="border-t border-border pt-2 space-y-1 text-[11px]">
-                    <div><strong>Today Sale Real:</strong> {summary.todaySaleReal.toLocaleString()}</div>
-                    <div><strong>Profit:</strong> {summary.profitAmount.toLocaleString()}</div>
-                    {summary.distribution.map((d) => (
-                      <div key={d.id}>
-                        {d.name}: Share {d.profitShare.toLocaleString()} | Left Asset {d.remainingAsset.toLocaleString()}
-                      </div>
-                    ))}
+                {bottomTab === "trans" && (
+                  <>
+                    <MMTopTabs value={topTab} onChange={setTopTab} />
+                    {topTab === "monthly" ? (
+                      <MMMonthlyView
+                        transactions={transactions}
+                        year={year}
+                        onSelectMonth={(m) => setMonth(m)}
+                      />
+                    ) : (
+                      <MMDailyLedger
+                        transactions={transactions}
+                        year={year}
+                        month={month}
+                      />
+                    )}
+                  </>
+                )}
+
+                {bottomTab === "stats" && (
+                  <MMStatsView accounts={accounts} transactions={transactions} />
+                )}
+
+                {bottomTab === "accounts" && (
+                  <MMAccountsView
+                    accounts={accounts}
+                    transactions={transactions}
+                    onCreateTx={onCreateTx}
+                  />
+                )}
+
+                {bottomTab === "more" && (
+                  <div className="p-3 text-xs text-muted-foreground space-y-2">
+                    <div className="bg-card border border-border rounded-xl p-3">
+                      <strong className="text-slate-900 block mb-1">Active Year</strong>
+                      <select
+                        value={year}
+                        onChange={(e) => setYear(Number(e.target.value))}
+                        className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs font-bold"
+                      >
+                        {[2024, 2025, 2026, 2027].map((y) => (
+                          <option key={y} value={y}>{y}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 )}
+
+                <MMBottomNav value={bottomTab} onChange={setBottomTab} />
               </div>
+            );
+          }
+          EOF
+
+          cat > src/components/mm/MMFloatingBackupMenu.jsx <<'EOF'
+          import React, { useRef, useState } from "react";
+          import MMMoneyManagerModal from "./MMMoneyManagerModal";
+
+          export default function MMFloatingBackupMenu({ accounts = [], transactions = [], onCreateTx }) {
+            const [open, setOpen] = useState(false);
+            const [mmOpen, setMmOpen] = useState(false);
+            const [status, setStatus] = useState("");
+            const fileInputRef = useRef(null);
+
+            const exportLocal = () => {
+              try {
+                const data = {};
+                for (let i = 0; i < localStorage.length; i += 1) {
+                  const k = localStorage.key(i);
+                  if (k) data[k] = localStorage.getItem(k);
+                }
+                const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), localStorage: data }, null, 2)], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `jawad-lace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                setStatus("Backup download ho gaya");
+              } catch {
+                setStatus("Export fail");
+              }
+            };
+
+            const restoreFile = async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const parsed = JSON.parse(await file.text());
+                const entries = parsed?.localStorage && typeof parsed.localStorage === "object" ? parsed.localStorage : parsed;
+                Object.entries(entries || {}).forEach(([k, v]) => {
+                  if (typeof v === "string") localStorage.setItem(k, v);
+                });
+                setStatus("Restore ho gaya — reload karein");
+              } catch {
+                setStatus("Invalid JSON file");
+              }
+            };
+
+            return (
+              <>
+                <div className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2">
+                  {open && (
+                    <div className="w-56 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { setOpen(false); setMmOpen(true); }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+                      >
+                        1. Money Manager
+                      </button>
+                      <button
+                        type="button"
+                        onClick={exportLocal}
+                        className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                      >
+                        2. Export Backup (JSON)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                      >
+                        3. Restore Backup
+                      </button>
+                      {status && <div className="px-2 py-1 text-[11px] font-semibold text-emerald-700">{status}</div>}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setOpen((v) => !v)}
+                    className="px-4 py-3 rounded-full bg-slate-950 text-white text-xs font-extrabold shadow-lg"
+                  >
+                    {open ? "Band" : "Backup/Restore"}
+                  </button>
+                </div>
+
+                <input ref={fileInputRef} type="file" accept="application/json,.json" onChange={restoreFile} className="hidden" />
+
+                {mmOpen && (
+                  <MMMoneyManagerModal
+                    accounts={accounts}
+                    transactions={transactions}
+                    onCreateTx={onCreateTx}
+                    onClose={() => setMmOpen(false)}
+                  />
+                )}
+              </>
             );
           }
           EOF
 
           node -e '
           const fs = require("fs");
+          const path = require("path");
 
-          const morePath = "src/components/mm/MMMoreView.jsx";
-          if (fs.existsSync(morePath)) {
-            let s = fs.readFileSync(morePath, "utf8");
-            if (!s.includes("MMShopSetupView")) {
-              s = s.replace(/(import\s+MMConfigPage[^\n]*\n)/, "$1import MMShopSetupView from \"./MMShopSetupView\";\n");
-              s = s.replace(/(const\s+\[configOpen,\s*setConfigOpen\]\s*=\s*useState\(false\);)/, "$1\n  const [setupOpen, setSetupOpen] = useState(false);");
-              s = s.replace(/(<MMConfigPage[^>]*\/>)/, "$1\n      {setupOpen && <MMShopSetupView onClose={() => setSetupOpen(false)} />}");
-              s = s.replace(/(<button[^>]*setConfigOpen\(true\)[^>]*>)/, "<button type=\"button\" onClick={() => setSetupOpen(true)} className=\"w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold mb-2\">Naye Dukan Setup Checklist</button>\n        $1");
-              fs.writeFileSync(morePath, s);
-            }
-          }
-
-          const candidates = [
-            "src/pages/Hisab.jsx",
-            "src/components/mm/Hisab.jsx",
-            "src/components/Hisab.jsx",
-            "src/components/mm/MMStatsView.jsx",
-            "src/components/mm/MMTransView.jsx",
-          ];
-          for (const p of candidates) {
-            if (fs.existsSync(p)) {
-              let h = fs.readFileSync(p, "utf8");
-              if (!h.includes("buildEveningCashSettlement")) {
-                h = "import { buildAutoCarryOverSummary, getAccountCarryOver, getAccountPeriodBalance, getMonthlyWeeklyBreakdown, getAccountStatsBreakdown, computePartnerDistribution, buildEveningCashSettlement } from \"@/lib/hisabDefaults\";\n" + h;
-                fs.writeFileSync(p, h);
+          function mountOnDashboard(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) mountOnDashboard(full);
+              else if (/Dashboard\.(jsx|tsx)$/i.test(entry.name)) {
+                let s = fs.readFileSync(full, "utf8");
+                if (!s.includes("MMFloatingBackupMenu")) {
+                  s = "import MMFloatingBackupMenu from \"@/components/mm/MMFloatingBackupMenu\";\n" + s;
+                  const idx = s.lastIndexOf("</div>");
+                  if (idx !== -1) {
+                    s = s.slice(0, idx) + "\n      <MMFloatingBackupMenu />\n" + s.slice(idx);
+                  }
+                  fs.writeFileSync(full, s);
+                }
               }
             }
           }
+          mountOnDashboard("src");
           '
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "Unpack zip, fix src conflict, add API, Carry Over, Settlement and Setup"
-            git push origin HEAD:main
-          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
-      - name: Install dependencies and build web
+      - name: Install and build web
         run: |
+          set -e
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npm run build
 
       - name: Setup Java and Android SDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - name: Sync Capacitor and build APK
         run: |
-          if [ -d android ]; then
-            npx cap sync android
-            cd android
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            echo "android folder nahi mila; web build mukammal hua"
+          set -e
+          if ! grep -q '"@capacitor/core"' package.json; then
+            npm install @capacitor/core @capacitor/android
+            npm install -D @capacitor/cli
           fi
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.js ]; then
+            cat > capacitor.config.json <<'CAPEOF'
+          {
+            "appId": "com.jawadlace.app",
+            "appName": "Jawad Lace Center",
+            "webDir": "dist"
+          }
+          CAPEOF
+          fi
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         if: hashFiles('android/app/build/outputs/apk/debug/app-debug.apk') != ''
