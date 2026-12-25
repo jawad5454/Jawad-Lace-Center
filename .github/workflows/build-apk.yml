@@ -16,94 +16,88 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Unpack zip, add Base44 API, Auto Carry Over, Mode Profit & Partners
+      - name: Unpack nested zip & apply Money Manager features
         run: |
           set -e
 
-          ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1 || true)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting: $ZIP_FILE"
-            unzip -o "$ZIP_FILE" -d .
-            rm -f "$ZIP_FILE"
+          if [ -f src ]; then
+            mv src src.file.bak
           fi
 
-          NESTED_DIR=$(find . -mindepth 1 -maxdepth 1 -type d ! -name ".git" ! -name ".github" ! -name "src" ! -name "android" ! -name "node_modules" | head -n 1 || true)
-          if [ -n "$NESTED_DIR" ] && [ -f "$NESTED_DIR/package.json" ] && [ ! -f "package.json" ]; then
-            mv "$NESTED_DIR"/* "$NESTED_DIR"/.[!.]* . 2>/dev/null || true
-            rmdir "$NESTED_DIR" 2>/dev/null || true
+          if [ -f "Jawad-Lace-Center-main/jawadlacecenter.zip" ]; then
+            unzip -o "Jawad-Lace-Center-main/jawadlacecenter.zip" -d .
+          elif [ -f "jawadlacecenter.zip" ]; then
+            unzip -o "jawadlacecenter.zip" -d .
+          elif [ -f "Jawad-Lace-Center-main.zip" ]; then
+            unzip -o "Jawad-Lace-Center-main.zip" -d _outer_unpack
+            INNER_ZIP=$(find _outer_unpack -name "jawadlacecenter.zip" | head -n 1 || true)
+            if [ -n "$INNER_ZIP" ]; then
+              unzip -o "$INNER_ZIP" -d .
+            else
+              cp -rn _outer_unpack/*/. . 2>/dev/null || true
+            fi
+            rm -rf _outer_unpack
           fi
 
-          mkdir -p src/api src/lib src/components/mm
+          if [ -f src ]; then
+            mv src src.zipfile.bak
+          fi
 
-          cat << 'EOF' > src/api/base44Client.js
-          import { createClient } from "@base44/sdk";
+          PKG_FILE=$(find . -maxdepth 4 -not -path '*/.*' -not -path './node_modules/*' -name "package.json" | head -n 1 || true)
+          if [ -n "$PKG_FILE" ]; then
+            APP_DIR=$(dirname "$PKG_FILE")
+            echo "Found project directory: $APP_DIR"
+            if [ "$APP_DIR" != "." ]; then
+              cp -rn "$APP_DIR"/. . 2>/dev/null || true
+            fi
+          fi
 
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
-          const APP_ID = "6b26ca52fe9f5cead16bdfcc";
+          mkdir -p src/lib src/components/mm
 
-          export function createAppClient(token) {
-            return createClient({
-              appId: APP_ID,
-              baseUrl: BASE_URL,
-              headers: token ? { Authorization: `Bearer ${token}` } : {},
-            });
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+
+          const voicePath = "src/components/stock/VoiceEntryBar.jsx";
+          if (fs.existsSync(voicePath)) {
+            let v = fs.readFileSync(voicePath, "utf8");
+            v = v.replace(/(\x27انتالیس\x27\s*:\s*29,\s*)/, "");
+            fs.writeFileSync(voicePath, v);
           }
 
-          function makeEntityApi(client, entityName) {
-            const entity = client.entities[entityName];
-            return {
-              list: ({ q, limit = 500, skip = 0, sortBy = "-created_date" } = {}) =>
-                entity.list({ q, limit, skip, sort_by: sortBy }),
-              get: (id) => entity.get(id),
-              create: (data) => entity.create(data),
-              update: (id, data) => entity.update(id, data),
-              delete: (id) => entity.delete(id),
-              deleteMany: (filter) => entity.deleteMany(filter),
-              bulkCreate: (rows) => entity.bulkCreate(rows),
-              restore: (id) => entity.restore(id),
-            };
+          const protectedPath = "src/components/ProtectedRoute.jsx";
+          if (fs.existsSync(protectedPath)) {
+            fs.writeFileSync(
+              protectedPath,
+              `import React from "react";\nimport { Outlet } from "react-router-dom";\n\nexport default function ProtectedRoute({ children }) {\n  return children ?? <Outlet />;\n}\n`
+            );
           }
 
-          export function createApi(token) {
-            const client = createAppClient(token);
-            return {
-              client,
-              appSettings: makeEntityApi(client, "AppSettings"),
-              darkhwast: makeEntityApi(client, "Darkhwast"),
-              partnershipTx: makeEntityApi(client, "PartnershipTx"),
-              orderLineItem: makeEntityApi(client, "OrderLineItem"),
-              orders: makeEntityApi(client, "Order"),
-              hisabAccount: makeEntityApi(client, "HisabAccount"),
-            };
+          const appPath = "src/App.jsx";
+          if (fs.existsSync(appPath)) {
+            let a = fs.readFileSync(appPath, "utf8");
+            a = a.replace(/\n\s*\}\s*\/>\s*\n/g, "\n");
+            a = a.replace(/navigateToLogin\s*\([^)]*\)/g, "null");
+            fs.writeFileSync(appPath, a);
           }
-          EOF
 
-          cat << 'EOF' > src/api/restFallback.js
-          const BASE_URL = "https://jawad-hamad-lace-center-copy-d16bdfcc.base44.app/api";
-
-          export async function restEntityRequest(entityName, method, token, { path = "", query, body } = {}) {
-            const url = new URL(`${BASE_URL}/entities/${entityName}${path}`);
-            if (query) {
-              Object.entries(query).forEach(([k, v]) => {
-                if (v !== undefined && v !== null) {
-                  url.searchParams.set(k, typeof v === "string" ? v : JSON.stringify(v));
-                }
-              });
+          function cleanNav(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) cleanNav(full);
+              else if (/\.(jsx|tsx)$/.test(entry.name)) {
+                let s = fs.readFileSync(full, "utf8");
+                const cleaned = s.replace(
+                  /\s*<button type="button" onClick=\{\(\) => \{ window\.location\.hash = "#\/hisab"; window\.location\.pathname = "\/hisab"; \}\} className="flex flex-col items-center justify-center px-2 py-1 text-\[11px\] font-bold text-slate-900">Money Manager<\/button>\s*\n?/g,
+                  "\n"
+                );
+                if (cleaned !== s) fs.writeFileSync(full, cleaned);
+              }
             }
-
-            const res = await fetch(url.toString(), {
-              method,
-              headers: {
-                "Content-Type": "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              body: body ? JSON.stringify(body) : undefined,
-            });
-
-            if (!res.ok) throw new Error(`${entityName} ${method} failed: ${res.status}`);
-            return res.status === 204 ? null : res.json();
           }
-          EOF
+          cleanNav("src");
+          '
 
           cat << 'EOF' > src/lib/hisabDefaults.js
           const normalizeDate = (d) => {
@@ -119,10 +113,78 @@ jobs:
             return ["transfer", "transfer-out", "transfer_out", "transfer-in", "transfer_in"].includes(t);
           };
 
+          export const EXPENSE_CATEGORIES = [
+            "Dokandari",
+            "Karachi / Mal",
+            "Kiraya",
+            "Bijli / Solar",
+            "Chai / Nashta",
+            "Transport",
+            "Packing / Bags",
+            "Repair / Maintenance",
+            "Salary / Mazdoori",
+            "Partner Draw",
+            "Other",
+          ];
+
+          export const INCOME_CATEGORIES = [
+            "Sale",
+            "Profit",
+            "Wholesale",
+            "Retail",
+            "Mix",
+            "Other",
+          ];
+
+          export const PAYMENT_METHODS = ["Cash", "Easypaisa", "JazzCash", "Bank"];
+
+          export const SAVINGS_POTENTIAL_OPTIONS = [
+            { id: "low", label: "Low (5%)", rate: 0.05 },
+            { id: "medium", label: "Medium (15%)", rate: 0.15 },
+            { id: "high", label: "High (25%)", rate: 0.25 },
+          ];
+
+          export const DEFAULT_ACCOUNTS = [
+            { id: "ALBURAQ", name: "ALBURAQ", starting_balance: 0 },
+            { id: "DOKANDARI", name: "Dokandari", starting_balance: 0 },
+            { id: "JAWAD_AHMAD", name: "JAWAD AHMAD", starting_balance: 0 },
+          ];
+
           export const SALE_DEDUCTION_RATES = {
             wholesale: 0.2,
             retail: 0.25,
             mix: 0.15,
+          };
+
+          export const todayISO = () => new Date().toISOString().slice(0, 10);
+
+          export const formatRs = (val) => {
+            const n = Number(val) || 0;
+            return `Rs. ${n.toLocaleString("en-PK")}`;
+          };
+
+          const PROFIT_PCT_KEY = "jlc_default_profit_pct_v1";
+
+          export const getDefaultProfitPercent = (mode = "wholesale") => {
+            try {
+              const raw = localStorage.getItem(PROFIT_PCT_KEY);
+              if (raw) {
+                const map = JSON.parse(raw);
+                if (map && map[mode] !== undefined) return Number(map[mode]) || 0;
+              }
+            } catch {}
+            if (mode === "retail") return 25;
+            if (mode === "mix") return 15;
+            return 20;
+          };
+
+          export const setDefaultProfitPercent = (pct, mode = "wholesale") => {
+            try {
+              const raw = localStorage.getItem(PROFIT_PCT_KEY);
+              const map = raw ? JSON.parse(raw) : {};
+              map[mode] = Number(pct) || 0;
+              localStorage.setItem(PROFIT_PCT_KEY, JSON.stringify(map));
+            } catch {}
           };
 
           export const getPeriodRange = (mode = "month", anchorDate = new Date()) => {
@@ -191,6 +253,32 @@ jobs:
             }
 
             return { openingBalance, periodNet, closingBalance: openingBalance + periodNet };
+          };
+
+          export const computeAccountBalance = (account, transactions = []) => {
+            if (!account) return 0;
+            const opening = Number(account.starting_balance) || 0;
+            let balance = opening;
+            const accId = account.id;
+            const accName = account.name;
+
+            for (const tx of transactions) {
+              const amount = Number(tx.amount) || 0;
+              const type = String(tx.type || "").toLowerCase();
+              const fromId = getTxFromId(tx);
+              const toId = getTxToId(tx);
+
+              const matchesFrom = fromId === accId || (accName && fromId === accName);
+              const matchesTo = toId === accId || (accName && toId === accName);
+
+              if (type === "income" && matchesTo) balance += amount;
+              else if (type === "expense" && matchesFrom) balance -= amount;
+              else if (isTransferTx(tx)) {
+                if (matchesFrom) balance -= amount;
+                if (matchesTo) balance += amount;
+              }
+            }
+            return balance;
           };
 
           export const buildAutoCarryOverSummary = (accounts = [], transactions = [], mode = "month", anchorDate = new Date()) => {
@@ -325,9 +413,9 @@ jobs:
             dayDokandari = 0,
             eveningExpense = 0,
             cashInHand = 0,
-            saleMode = "wholesale", // "wholesale" | "retail" | "mix"
+            saleMode = "wholesale",
             partners = [],
-            partnerCashDraws = {}, // { [partnerId]: amount }
+            partnerCashDraws = {},
             accounts = [],
           }) => {
             const day = normalizeDate(date);
@@ -546,7 +634,7 @@ jobs:
             const [dayDokandari, setDayDokandari] = useState(String(defaultDokandari));
             const [eveningExpense, setEveningExpense] = useState("");
             const [cashInHand, setCashInHand] = useState("");
-            const [saleMode, setSaleMode] = useState("wholesale"); // wholesale (-20%), retail (-25%), mix (-15%)
+            const [saleMode, setSaleMode] = useState("wholesale");
 
             const [partners, setPartners] = useState(() => {
               try {
@@ -646,7 +734,6 @@ jobs:
                   </button>
                 </form>
 
-                {/* Partners Setup & Cash Draw */}
                 <div className="border-t border-border pt-2 space-y-2">
                   <div className="text-[11px] font-extrabold">Partners (% Share & Assets)</div>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -690,44 +777,190 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > src/components/mm/MMMoneyManagerModal.jsx
+          import React from "react";
+          import MMEveningSettlementCard from "./MMEveningSettlementCard";
+          import MMShopSetupView from "./MMShopSetupView";
+
+          export default function MMMoneyManagerModal({ onClose, showSetup, onToggleSetup }) {
+            return (
+              <div className="fixed inset-0 z-50 bg-background overflow-y-auto p-3 space-y-3 pb-24">
+                <div className="flex items-center justify-between bg-card border border-border rounded-xl p-3 sticky top-0 z-10">
+                  <div>
+                    <strong className="text-sm block">Money Manager</strong>
+                    <span className="text-[11px] text-muted-foreground">Hisab se alag settlement aur dukan setup</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onToggleSetup}
+                      className="px-2.5 py-1 rounded-lg border border-border bg-background text-xs font-bold"
+                    >
+                      {showSetup ? "Settlement" : "Shop Setup"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                    >
+                      Band
+                    </button>
+                  </div>
+                </div>
+                {showSetup ? (
+                  <MMShopSetupView onClose={onToggleSetup} />
+                ) : (
+                  <MMEveningSettlementCard />
+                )}
+              </div>
+            );
+          }
+          EOF
+
+          cat << 'EOF' > src/components/mm/MMFloatingBackupMenu.jsx
+          import React, { useRef, useState } from "react";
+          import MMMoneyManagerModal from "./MMMoneyManagerModal";
+
+          export default function MMFloatingBackupMenu() {
+            const [open, setOpen] = useState(false);
+            const [mmOpen, setMmOpen] = useState(false);
+            const [setupOpen, setSetupOpen] = useState(false);
+            const [status, setStatus] = useState("");
+            const fileInputRef = useRef(null);
+
+            const exportLocal = () => {
+              try {
+                const data = {};
+                for (let i = 0; i < localStorage.length; i += 1) {
+                  const k = localStorage.key(i);
+                  if (k) data[k] = localStorage.getItem(k);
+                }
+                const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), localStorage: data }, null, 2)], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `jawad-lace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                setStatus("Backup download ho gaya");
+              } catch {
+                setStatus("Backup export fail");
+              }
+            };
+
+            const restoreFile = async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const parsed = JSON.parse(await file.text());
+                const entries = parsed?.localStorage && typeof parsed.localStorage === "object" ? parsed.localStorage : parsed;
+                Object.entries(entries || {}).forEach(([k, v]) => {
+                  if (typeof v === "string") localStorage.setItem(k, v);
+                });
+                setStatus("Restore ho gaya — reload karein");
+              } catch {
+                setStatus("Invalid backup file");
+              }
+            };
+
+            return (
+              <>
+                <div className="fixed bottom-20 right-4 z-40 flex flex-col items-end gap-2">
+                  {open && (
+                    <div className="w-56 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { setOpen(false); setSetupOpen(false); setMmOpen(true); }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+                      >
+                        1. Money Manager
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setOpen(false); setSetupOpen(true); setMmOpen(true); }}
+                        className="w-full text-left px-3 py-2 rounded-xl bg-slate-100 text-slate-900 text-xs font-bold"
+                      >
+                        2. Naye Dukan Setup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={exportLocal}
+                        className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                      >
+                        3. Export Backup (JSON)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+                      >
+                        4. Restore Backup
+                      </button>
+                      {status && <div className="px-2 py-1 text-[11px] font-semibold text-emerald-700">{status}</div>}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setOpen((v) => !v)}
+                    className="px-4 py-3 rounded-full bg-slate-950 text-white text-xs font-extrabold shadow-lg"
+                  >
+                    {open ? "Band" : "Backup/Restore"}
+                  </button>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={restoreFile}
+                  className="hidden"
+                />
+
+                {mmOpen && (
+                  <MMMoneyManagerModal
+                    showSetup={setupOpen}
+                    onToggleSetup={() => setSetupOpen((v) => !v)}
+                    onClose={() => setMmOpen(false)}
+                  />
+                )}
+              </>
+            );
+          }
+          EOF
+
           node -e '
           const fs = require("fs");
+          const path = require("path");
 
-          const morePath = "src/components/mm/MMMoreView.jsx";
-          if (fs.existsSync(morePath)) {
-            let s = fs.readFileSync(morePath, "utf8");
-            if (!s.includes("MMShopSetupView")) {
-              s = s.replace(/(import\s+MMConfigPage[^\n]*\n)/, "$1import MMShopSetupView from \"./MMShopSetupView\";\n");
-              s = s.replace(/(const\s+\[configOpen,\s*setConfigOpen\]\s*=\s*useState\(false\);)/, "$1\n  const [setupOpen, setSetupOpen] = useState(false);");
-              s = s.replace(/(<MMConfigPage[^>]*\/>)/, "$1\n      {setupOpen && <MMShopSetupView onClose={() => setSetupOpen(false)} />}");
-              s = s.replace(/(<button[^>]*setConfigOpen\(true\)[^>]*>)/, "<button type=\"button\" onClick={() => setSetupOpen(true)} className=\"w-full text-left bg-card border border-border rounded-xl p-3 text-sm font-bold mb-2\">Naye Dukan Setup Checklist</button>\n        $1");
-              fs.writeFileSync(morePath, s);
-            }
-          }
-
-          const candidates = [
-            "src/pages/Hisab.jsx",
-            "src/components/mm/Hisab.jsx",
-            "src/components/Hisab.jsx",
-            "src/components/mm/MMStatsView.jsx",
-            "src/components/mm/MMTransView.jsx",
-          ];
-          for (const p of candidates) {
-            if (fs.existsSync(p)) {
-              let h = fs.readFileSync(p, "utf8");
-              if (!h.includes("buildEveningCashSettlement")) {
-                h = "import { buildAutoCarryOverSummary, getAccountCarryOver, getAccountPeriodBalance, getMonthlyWeeklyBreakdown, getAccountStatsBreakdown, computePartnerDistribution, buildEveningCashSettlement } from \"@/lib/hisabDefaults\";\n" + h;
-                fs.writeFileSync(p, h);
+          function mountOnDashboard(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) mountOnDashboard(full);
+              else if (/Dashboard\.(jsx|tsx)$/i.test(entry.name)) {
+                let s = fs.readFileSync(full, "utf8");
+                if (!s.includes("MMFloatingBackupMenu")) {
+                  s = "import MMFloatingBackupMenu from \"@/components/mm/MMFloatingBackupMenu\";\n" + s;
+                  const idx = s.lastIndexOf("</div>");
+                  if (idx !== -1) {
+                    s = s.slice(0, idx) + "\n      <MMFloatingBackupMenu />\n" + s.slice(idx);
+                  }
+                  fs.writeFileSync(full, s);
+                }
               }
             }
           }
+          mountOnDashboard("src");
           '
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Unpack zip, add Base44 API, Auto Carry Over, Mode Profit and Partners"
+            git commit -m "Restore Dashboard bottom-right Backup/Restore menu with Money Manager first"
             git push origin HEAD:main
           fi
 
@@ -735,29 +968,47 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
-      - name: Install dependencies and build web
+      - name: Install and build web
         run: |
+          set -e
+          if [ ! -f package.json ]; then
+            echo "ERROR: package.json repo root mein nahi mila. Files in root:"
+            ls -la
+            exit 1
+          fi
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npm run build
 
       - name: Setup Java and Android SDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - name: Sync Capacitor and build APK
         run: |
-          if [ -d android ]; then
-            npx cap sync android
-            cd android
-            chmod +x gradlew
-            ./gradlew assembleDebug
-          else
-            echo "android folder nahi mila; web build mukammal hua"
+          set -e
+          if ! grep -q '"@capacitor/core"' package.json; then
+            npm install @capacitor/core @capacitor/android
+            npm install -D @capacitor/cli
           fi
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.js ]; then
+            cat << 'CAPEOF' > capacitor.config.json
+          {
+            "appId": "com.jawadlace.app",
+            "appName": "Jawad Lace Center",
+            "webDir": "dist"
+          }
+          CAPEOF
+          fi
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         if: hashFiles('android/app/build/outputs/apk/debug/app-debug.apk') != ''
