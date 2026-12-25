@@ -11,10 +11,78 @@ const isTransferTx = (tx) => {
   return ["transfer", "transfer-out", "transfer_out", "transfer-in", "transfer_in"].includes(t);
 };
 
+export const EXPENSE_CATEGORIES = [
+  "Dokandari",
+  "Karachi / Mal",
+  "Kiraya",
+  "Bijli / Solar",
+  "Chai / Nashta",
+  "Transport",
+  "Packing / Bags",
+  "Repair / Maintenance",
+  "Salary / Mazdoori",
+  "Partner Draw",
+  "Other",
+];
+
+export const INCOME_CATEGORIES = [
+  "Sale",
+  "Profit",
+  "Wholesale",
+  "Retail",
+  "Mix",
+  "Other",
+];
+
+export const PAYMENT_METHODS = ["Cash", "Easypaisa", "JazzCash", "Bank"];
+
+export const SAVINGS_POTENTIAL_OPTIONS = [
+  { id: "low", label: "Low (5%)", rate: 0.05 },
+  { id: "medium", label: "Medium (15%)", rate: 0.15 },
+  { id: "high", label: "High (25%)", rate: 0.25 },
+];
+
+export const DEFAULT_ACCOUNTS = [
+  { id: "ALBURAQ", name: "ALBURAQ", starting_balance: 0 },
+  { id: "DOKANDARI", name: "Dokandari", starting_balance: 0 },
+  { id: "JAWAD_AHMAD", name: "JAWAD AHMAD", starting_balance: 0 },
+];
+
 export const SALE_DEDUCTION_RATES = {
   wholesale: 0.2,
   retail: 0.25,
   mix: 0.15,
+};
+
+export const todayISO = () => new Date().toISOString().slice(0, 10);
+
+export const formatRs = (val) => {
+  const n = Number(val) || 0;
+  return `Rs. ${n.toLocaleString("en-PK")}`;
+};
+
+const PROFIT_PCT_KEY = "jlc_default_profit_pct_v1";
+
+export const getDefaultProfitPercent = (mode = "wholesale") => {
+  try {
+    const raw = localStorage.getItem(PROFIT_PCT_KEY);
+    if (raw) {
+      const map = JSON.parse(raw);
+      if (map && map[mode] !== undefined) return Number(map[mode]) || 0;
+    }
+  } catch {}
+  if (mode === "retail") return 25;
+  if (mode === "mix") return 15;
+  return 20;
+};
+
+export const setDefaultProfitPercent = (pct, mode = "wholesale") => {
+  try {
+    const raw = localStorage.getItem(PROFIT_PCT_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[mode] = Number(pct) || 0;
+    localStorage.setItem(PROFIT_PCT_KEY, JSON.stringify(map));
+  } catch {}
 };
 
 export const getPeriodRange = (mode = "month", anchorDate = new Date()) => {
@@ -83,6 +151,32 @@ export const getAccountPeriodBalance = (account, transactions = [], periodStart,
   }
 
   return { openingBalance, periodNet, closingBalance: openingBalance + periodNet };
+};
+
+export const computeAccountBalance = (account, transactions = []) => {
+  if (!account) return 0;
+  const opening = Number(account.starting_balance) || 0;
+  let balance = opening;
+  const accId = account.id;
+  const accName = account.name;
+
+  for (const tx of transactions) {
+    const amount = Number(tx.amount) || 0;
+    const type = String(tx.type || "").toLowerCase();
+    const fromId = getTxFromId(tx);
+    const toId = getTxToId(tx);
+
+    const matchesFrom = fromId === accId || (accName && fromId === accName);
+    const matchesTo = toId === accId || (accName && toId === accName);
+
+    if (type === "income" && matchesTo) balance += amount;
+    else if (type === "expense" && matchesFrom) balance -= amount;
+    else if (isTransferTx(tx)) {
+      if (matchesFrom) balance -= amount;
+      if (matchesTo) balance += amount;
+    }
+  }
+  return balance;
 };
 
 export const buildAutoCarryOverSummary = (accounts = [], transactions = [], mode = "month", anchorDate = new Date()) => {
@@ -217,9 +311,9 @@ export const buildEveningCashSettlement = ({
   dayDokandari = 0,
   eveningExpense = 0,
   cashInHand = 0,
-  saleMode = "wholesale", // "wholesale" | "retail" | "mix"
+  saleMode = "wholesale",
   partners = [],
-  partnerCashDraws = {}, // { [partnerId]: amount }
+  partnerCashDraws = {},
   accounts = [],
 }) => {
   const day = normalizeDate(date);

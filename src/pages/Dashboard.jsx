@@ -1,3 +1,4 @@
+import MMFloatingBackupMenu from "@/components/mm/MMFloatingBackupMenu";
 import { useState, useEffect, useLayoutEffect } from "react";
 import { db } from "@/lib/offlineDb";
 import { Link } from "react-router-dom";
@@ -181,6 +182,8 @@ export default function Dashboard() {
         </AlertDialogContent>
       </AlertDialog>
 
-    </div>
+    
+      <MMFloatingBackupMenu />
+</div>
   );
 }

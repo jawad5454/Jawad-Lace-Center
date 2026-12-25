@@ -18,7 +18,7 @@ export default function MMEveningSettlementCard({
   const [dayDokandari, setDayDokandari] = useState(String(defaultDokandari));
   const [eveningExpense, setEveningExpense] = useState("");
   const [cashInHand, setCashInHand] = useState("");
-  const [saleMode, setSaleMode] = useState("wholesale"); // wholesale (-20%), retail (-25%), mix (-15%)
+  const [saleMode, setSaleMode] = useState("wholesale");
 
   const [partners, setPartners] = useState(() => {
     try {
@@ -118,7 +118,6 @@ export default function MMEveningSettlementCard({
         </button>
       </form>
 
-      {/* Partners Setup & Cash Draw */}
       <div className="border-t border-border pt-2 space-y-2">
         <div className="text-[11px] font-extrabold">Partners (% Share & Assets)</div>
         <div className="grid grid-cols-4 gap-1.5">
